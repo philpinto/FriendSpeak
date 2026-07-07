@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
-import { liveKitTokenSchema } from "@garagenet/shared";
+import { liveKitTokenSchema } from "@camp/shared";
 import { authenticate, requireAuth } from "../auth/session.js";
 import { prisma } from "../db/client.js";
 import { env } from "../lib/env.js";

@@ -5,7 +5,7 @@ const server = await buildServer();
 
 try {
   await server.listen({ host: "0.0.0.0", port: env.SERVER_PORT });
-  server.log.info(`GarageNet server listening on ${env.SERVER_PORT}`);
+  server.log.info(`Camp server listening on ${env.SERVER_PORT}`);
 } catch (error) {
   server.log.error(error);
   process.exit(1);

@@ -1,6 +1,6 @@
-# FriendSpeak / GarageNet
+# FriendSpeak / Camp
 
-FriendSpeak is the repository for GarageNet, a private self-hosted desktop chat app for a small friend group. It uses Electron, React, TypeScript, Fastify, Prisma, PostgreSQL, Socket.IO, and a self-hosted LiveKit server for voice, video, and screen share.
+FriendSpeak is the repository for Camp, a private self-hosted desktop chat app for a small friend group. It uses Electron, React, TypeScript, Fastify, Prisma, PostgreSQL, Socket.IO, and a self-hosted LiveKit server for voice, video, and screen share.
 
 The MVP is optimized for a trusted group of roughly 10 concurrent users, not public Discord-scale discovery or moderation.
 
@@ -38,7 +38,7 @@ cp .env.example .env
 Required variables:
 
 ```env
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/garagenet
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/camp
 REDIS_URL=redis://localhost:6379
 JWT_SECRET=change-me
 LIVEKIT_API_KEY=devkey
@@ -139,8 +139,8 @@ SEED_ADMIN_PASSWORD=<strong-password>
 Then build desktop installers from a development machine:
 
 ```bash
-pnpm --filter @garagenet/desktop package:mac
-pnpm --filter @garagenet/desktop package:win
+pnpm --filter @camp/desktop package:mac
+pnpm --filter @camp/desktop package:win
 ```
 
 ## Current MVP Status
@@ -148,7 +148,7 @@ pnpm --filter @garagenet/desktop package:win
 Implemented:
 
 - Fastify API with local username/password auth, JWT cookie/bearer sessions, protected routes, and logout.
-- Prisma/PostgreSQL schema, initial migration, and seed script for the default GarageNet server, channels, admin, and test users.
+- Prisma/PostgreSQL schema, initial migration, and seed script for the default Camp server, channels, admin, and test users.
 - Socket.IO realtime messaging, typing, presence, party invitations, and voice/party state events.
 - LiveKit token endpoint with room access validation for voice channels, parties, and DM calls.
 - Electron + React desktop client with login/register, persistent token storage, channel list, text messages, DMs, presence, voice channel join/leave, mute/deafen, party modal, camera toggle, and screen share toggle.

@@ -6,7 +6,7 @@ Build a private, self-hosted Discord-style desktop app for a small friend group 
 
 This is not intended to be a public Discord competitor. The goal is a clean, reliable, private voice/text/video chat app that runs on macOS and Windows, with the backend hosted on my own Linux server.
 
-Working name: **GarageNet**  
+Working name: **Camp**  
 You may rename internal package names if needed, but keep the app concept private, friend-group focused, and simple.
 
 ---
@@ -179,7 +179,7 @@ Create a monorepo.
 Suggested structure:
 
 ```txt
-garagenet/
+camp/
   apps/
     desktop/
       package.json
@@ -532,7 +532,7 @@ Create `.env.example`.
 Include:
 
 ```env
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/garagenet
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/camp
 REDIS_URL=redis://localhost:6379
 JWT_SECRET=change-me
 LIVEKIT_API_KEY=devkey

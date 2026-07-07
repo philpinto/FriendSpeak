@@ -1,5 +1,5 @@
 import type { Channel, Message, User } from "@prisma/client";
-import type { ChannelSummary, ChatMessage, PublicUser } from "@garagenet/shared";
+import type { ChannelSummary, ChatMessage, PublicUser } from "@camp/shared";
 
 export function toPublicUser(user: User, presence?: { status?: "online" | "offline" | "idle"; inVoice?: boolean; inParty?: boolean }): PublicUser {
   return {

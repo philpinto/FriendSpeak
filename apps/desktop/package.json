@@ -1,5 +1,5 @@
 {
-  "name": "@garagenet/desktop",
+  "name": "@camp/desktop",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -13,7 +13,7 @@
     "lint": "tsc -p tsconfig.node.json --noEmit --pretty false && tsc -p tsconfig.web.json --noEmit --pretty false"
   },
   "dependencies": {
-    "@garagenet/shared": "workspace:*",
+    "@camp/shared": "workspace:*",
     "@livekit/components-react": "^2.9.14",
     "@livekit/components-styles": "^1.1.6",
     "livekit-client": "^2.15.3",
@@ -38,8 +38,8 @@
     "vite": "^6.3.5"
   },
   "build": {
-    "appId": "app.garagenet.desktop",
-    "productName": "GarageNet",
+    "appId": "app.camp.desktop",
+    "productName": "Camp",
     "directories": {
       "output": "release"
     },

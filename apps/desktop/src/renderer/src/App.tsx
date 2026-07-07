@@ -31,7 +31,7 @@ import type {
   PartySummary,
   PresenceState,
   PublicUser
-} from "@garagenet/shared";
+} from "@camp/shared";
 import { apiRequest, jsonBody } from "./lib/api";
 import { API_URL, WS_URL } from "./lib/config";
 import { attachRoomListeners, collectParticipants, makeRoom, type MediaParticipant } from "./lib/livekit";
@@ -59,12 +59,12 @@ interface LiveKitTokenResponse {
   roomName: string;
 }
 
-const tokenStorageKey = "garagenet.accessToken";
+const tokenStorageKey = "camp.accessToken";
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem(tokenStorageKey));
   const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
-  const [serverName, setServerName] = useState("GarageNet");
+  const [serverName, setServerName] = useState("Camp");
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [dmThreads, setDmThreads] = useState<DmThreadSummary[]>([]);
@@ -118,7 +118,7 @@ export default function App() {
         return firstText ? { kind: "channel", channelId: firstText.id } : previous;
       });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to load GarageNet");
+      setError(cause instanceof Error ? cause.message : "Unable to load Camp");
       localStorage.removeItem(tokenStorageKey);
       setToken(null);
     } finally {
@@ -568,7 +568,7 @@ function AuthScreen(props: {
             <Radio size={24} />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold">GarageNet</h1>
+            <h1 className="text-2xl font-semibold">Camp</h1>
             <p className="text-sm text-garage-300">Sign in to the private server</p>
           </div>
         </div>

@@ -1,4 +1,4 @@
-import type { PartySummary } from "@garagenet/shared";
+import type { PartySummary } from "@camp/shared";
 import { randomUUID } from "node:crypto";
 
 export class PartyStore {

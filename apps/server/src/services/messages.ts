@@ -1,5 +1,5 @@
-import type { ChatMessage } from "@garagenet/shared";
-import { sendMessageSchema } from "@garagenet/shared";
+import type { ChatMessage } from "@camp/shared";
+import { sendMessageSchema } from "@camp/shared";
 import { prisma } from "../db/client.js";
 import { toChatMessage } from "./serializers.js";
 

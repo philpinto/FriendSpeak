@@ -1,4 +1,4 @@
-import type { PresenceState } from "@garagenet/shared";
+import type { PresenceState } from "@camp/shared";
 
 export class PresenceStore {
   private readonly states = new Map<string, PresenceState>();

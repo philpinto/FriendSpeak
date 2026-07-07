@@ -1,5 +1,5 @@
 {
-  "name": "@garagenet/server",
+  "name": "@camp/server",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -20,7 +20,7 @@
     "@fastify/cors": "^11.0.1",
     "@fastify/jwt": "^9.1.0",
     "@fastify/sensible": "^6.0.3",
-    "@garagenet/shared": "workspace:*",
+    "@camp/shared": "workspace:*",
     "@prisma/client": "^6.10.1",
     "bcryptjs": "^3.0.2",
     "cookie": "^1.1.1",

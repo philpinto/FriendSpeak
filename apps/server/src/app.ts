@@ -25,7 +25,7 @@ export async function buildServer() {
     secret: env.JWT_SECRET
   });
 
-  app.get("/health", async () => ({ ok: true, service: "garagenet-server" }));
+  app.get("/health", async () => ({ ok: true, service: "camp-server" }));
 
   await app.register(authRoutes);
   await app.register(serverRoutes);

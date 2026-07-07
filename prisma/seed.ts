@@ -26,8 +26,8 @@ async function upsertUser(username: string, password: string, displayName: strin
 async function main() {
   const server = await prisma.server.upsert({
     where: { id: "default-server" },
-    update: { name: "GarageNet" },
-    create: { id: "default-server", name: "GarageNet" }
+    update: { name: "Camp" },
+    create: { id: "default-server", name: "Camp" }
   });
 
   const users = await Promise.all([
@@ -73,7 +73,7 @@ async function main() {
     }
   }
 
-  console.log(`Seeded GarageNet with admin user "${adminUsername}".`);
+  console.log(`Seeded Camp with admin user "${adminUsername}".`);
 }
 
 main()

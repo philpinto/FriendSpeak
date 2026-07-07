@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
-import { loginSchema, registerSchema } from "@garagenet/shared";
+import { loginSchema, registerSchema } from "@camp/shared";
 import { prisma } from "../db/client.js";
 import { hashPassword, verifyPassword } from "../auth/password.js";
 import { authenticate, clearSessionCookie, requireAuth, setSessionCookie, signAccessToken } from "../auth/session.js";

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { Server } from "socket.io";
 import { parse as parseCookie } from "cookie";
-import { partyInviteSchema, presenceUpdateSchema, sendMessageSchema } from "@garagenet/shared";
+import { partyInviteSchema, presenceUpdateSchema, sendMessageSchema } from "@camp/shared";
 import { createChannelMessage, createDmMessage } from "../services/messages.js";
 import { PartyStore } from "./party-store.js";
 import { PresenceStore } from "./presence-store.js";

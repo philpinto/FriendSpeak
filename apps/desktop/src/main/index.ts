@@ -10,7 +10,7 @@ function createMainWindow() {
     minWidth: 980,
     minHeight: 680,
     backgroundColor: "#0b1117",
-    title: "GarageNet",
+    title: "Camp",
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
       contextIsolation: true,

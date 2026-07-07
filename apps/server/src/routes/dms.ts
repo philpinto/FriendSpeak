@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
-import { sendMessageSchema } from "@garagenet/shared";
+import { sendMessageSchema } from "@camp/shared";
 import { authenticate, requireAuth } from "../auth/session.js";
 import { prisma } from "../db/client.js";
 import { createDmMessage } from "../services/messages.js";
