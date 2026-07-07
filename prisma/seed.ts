@@ -1,6 +1,10 @@
-import "dotenv/config";
+import { config } from "dotenv";
+import { fileURLToPath } from "node:url";
 import { PrismaClient } from "@prisma/client";
 import { hashPassword } from "../apps/server/src/auth/password.js";
+
+config({ path: fileURLToPath(new URL("../.env", import.meta.url)) });
+config();
 
 const prisma = new PrismaClient();
 
