@@ -136,11 +136,27 @@ button:disabled {
   }
 
   .share-panel {
-    @apply max-h-[calc(100vh-2rem)] w-full max-w-5xl overflow-hidden rounded-lg border border-white/10 bg-garage-900 shadow-2xl shadow-black/40;
+    @apply max-h-[calc(100vh-2rem)] w-full max-w-3xl overflow-hidden rounded-lg border border-white/10 bg-garage-900 shadow-2xl shadow-black/40;
+  }
+
+  .share-tabs {
+    @apply grid grid-cols-2 gap-2 rounded-md border border-white/[0.08] bg-garage-950/55 p-1;
+  }
+
+  .share-tab {
+    @apply inline-flex h-10 items-center justify-center gap-2 rounded px-3 text-sm font-medium text-garage-300 transition hover:bg-white/[0.06] hover:text-garage-50 focus:outline-none focus:ring-2 focus:ring-signal-blue/30;
+  }
+
+  .share-tab-active {
+    @apply bg-signal-blue/[0.14] text-garage-50 shadow-sm;
+  }
+
+  .share-tab-count {
+    @apply grid h-5 min-w-5 place-items-center rounded bg-white/[0.08] px-1.5 text-xs text-garage-200;
   }
 
   .share-source-grid {
-    @apply mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3;
+    @apply mt-3 grid gap-3 sm:grid-cols-2;
   }
 
   .share-source-button {

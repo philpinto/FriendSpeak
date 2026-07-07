@@ -1098,16 +1098,19 @@ function ShareSourcePanel({
   onClose: () => void;
   onSelect: (source: DesktopSourcePreview) => void;
 }) {
+  const [activeTab, setActiveTab] = useState<"screen" | "app">("screen");
   const displays = sources.filter((source) => source.type === "display");
   const windows = sources.filter((source) => source.type === "window");
+  const activeSources = activeTab === "screen" ? displays : windows;
+  const emptyMessage = activeTab === "screen" ? "No displays were found." : "No app windows were found.";
 
   return (
     <div className="modal-backdrop">
       <section className="share-panel">
         <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] p-5">
           <div>
-            <h2 className="text-xl font-semibold">Share Screen</h2>
-            <p className="mt-1 text-sm text-garage-300">Stream a display or app window in 1080p.</p>
+            <h2 className="text-xl font-semibold">Share</h2>
+            <p className="mt-1 text-sm text-garage-300">Choose a display or app window.</p>
           </div>
           <button className="settings-close" title="Close screen share" aria-label="Close screen share" onClick={onClose}>
             <X size={20} />
@@ -1115,29 +1118,41 @@ function ShareSourcePanel({
         </div>
 
         <div className="max-h-[calc(100vh-10rem)] overflow-y-auto p-5">
-          {sources.length === 0 ? <p className="rounded border border-white/[0.08] bg-garage-850 p-4 text-sm text-garage-300">No shareable sources were found.</p> : null}
+          <div className="share-tabs" role="tablist" aria-label="Share source type">
+            <button
+              className={activeTab === "screen" ? "share-tab share-tab-active" : "share-tab"}
+              role="tab"
+              aria-selected={activeTab === "screen"}
+              onClick={() => setActiveTab("screen")}
+            >
+              <MonitorUp size={16} />
+              Screen
+              <span className="share-tab-count">{displays.length}</span>
+            </button>
+            <button
+              className={activeTab === "app" ? "share-tab share-tab-active" : "share-tab"}
+              role="tab"
+              aria-selected={activeTab === "app"}
+              onClick={() => setActiveTab("app")}
+            >
+              <ScreenShare size={16} />
+              App
+              <span className="share-tab-count">{windows.length}</span>
+            </button>
+          </div>
 
-          {displays.length > 0 ? (
-            <section>
-              <PanelTitle icon={<MonitorUp size={16} />} label="Displays" />
+          <section className="mt-5" role="tabpanel">
+            <PanelTitle icon={activeTab === "screen" ? <MonitorUp size={16} /> : <ScreenShare size={16} />} label={activeTab === "screen" ? "Displays" : "Running apps"} />
+            {activeSources.length > 0 ? (
               <div className="share-source-grid">
-                {displays.map((source) => (
+                {activeSources.map((source) => (
                   <ShareSourceButton key={source.id} source={source} onSelect={onSelect} />
                 ))}
               </div>
-            </section>
-          ) : null}
-
-          {windows.length > 0 ? (
-            <section className="mt-6">
-              <PanelTitle icon={<ScreenShare size={16} />} label="App windows" />
-              <div className="share-source-grid">
-                {windows.map((source) => (
-                  <ShareSourceButton key={source.id} source={source} onSelect={onSelect} />
-                ))}
-              </div>
-            </section>
-          ) : null}
+            ) : (
+              <p className="mt-3 rounded border border-white/[0.08] bg-garage-850 p-4 text-sm text-garage-300">{emptyMessage}</p>
+            )}
+          </section>
         </div>
       </section>
     </div>
