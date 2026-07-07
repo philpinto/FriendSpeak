@@ -1,10 +1,12 @@
 import type { Channel, Message, User } from "@prisma/client";
 import type { ChannelSummary, ChatMessage, PublicUser } from "@camp/shared";
+import { formatFriendCode } from "./friend-code.js";
 
 export function toPublicUser(user: User, presence?: { status?: "online" | "offline" | "idle"; inVoice?: boolean; inParty?: boolean }): PublicUser {
   return {
     id: user.id,
     username: user.username,
+    friendCode: formatFriendCode(user.friendCode),
     displayName: user.displayName,
     avatarUrl: user.avatarUrl,
     status: presence?.status ?? "offline",

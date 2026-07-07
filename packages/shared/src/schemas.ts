@@ -20,6 +20,16 @@ export const loginSchema = z.object({
   password: z.string().min(1)
 });
 
+export const updateProfileSchema = z.object({
+  username: usernameSchema,
+  displayName: z.string().trim().min(1, "Display name is required").max(64)
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, "Current password is required"),
+  newPassword: passwordSchema
+});
+
 export const sendMessageSchema = z.object({
   content: z.string().trim().min(1).max(4000)
 });

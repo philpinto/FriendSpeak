@@ -5,6 +5,7 @@ export type LiveKitRoomKind = "voice" | "party" | "dmcall";
 export interface PublicUser {
   id: string;
   username: string;
+  friendCode: string;
   displayName: string | null;
   avatarUrl: string | null;
   status: UserStatus;

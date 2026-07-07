@@ -269,6 +269,26 @@ export default function App() {
     await leaveRoom();
   }
 
+  function updateCurrentUser(result: AuthResponse) {
+    localStorage.setItem(tokenStorageKey, result.accessToken);
+    setToken(result.accessToken);
+    setCurrentUser(result.user);
+    setUsers((previous) => previous.map((user) => (user.id === result.user.id ? result.user : user)));
+    setMessages((previous) =>
+      previous.map((message) => (message.author.id === result.user.id ? { ...message, author: result.user } : message))
+    );
+    setDmThreads((previous) =>
+      previous.map((thread) => ({
+        ...thread,
+        participants: thread.participants.map((user) => (user.id === result.user.id ? result.user : user)),
+        lastMessage:
+          thread.lastMessage?.author.id === result.user.id
+            ? { ...thread.lastMessage, author: result.user }
+            : thread.lastMessage
+      }))
+    );
+  }
+
   async function sendMessage() {
     const content = draft.trim();
     if (!content || !token) return;
@@ -457,7 +477,7 @@ export default function App() {
             <UserAvatar user={currentUser} />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">{currentUser.displayName || currentUser.username}</p>
-              <p className="text-xs text-signal-green">online</p>
+              <p className="truncate text-xs text-signal-green">online <span className="font-mono text-garage-400">#{currentUser.friendCode}</span></p>
             </div>
             <IconButton title={muted ? "Unmute" : "Mute"} active={muted} onClick={() => void toggleMute()}>
               {muted ? <MicOff size={17} /> : <Mic size={17} />}
@@ -542,8 +562,11 @@ export default function App() {
           apiUrl={API_URL}
           wsUrl={WS_URL}
           socketState={socketState}
+          token={token}
+          currentUser={currentUser}
           onClose={() => setSettingsOpen(false)}
           onLogout={() => void logout()}
+          onUserUpdated={updateCurrentUser}
         />
       ) : null}
     </div>
@@ -697,6 +720,7 @@ function MessageList({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline gap-2">
                   <span className="font-medium text-garage-50">{message.author.displayName || message.author.username}</span>
+                  <span className="font-mono text-xs text-garage-400">#{message.author.friendCode}</span>
                   {message.author.id === currentUserId ? <span className="text-xs text-signal-blue">you</span> : null}
                   <time className="text-xs text-garage-400">{formatTime(message.createdAt)}</time>
                 </div>
@@ -773,7 +797,10 @@ function PresencePanel({
         {users.map((user) => (
           <button key={user.id} className="user-row" disabled={user.id === currentUserId} onClick={() => onOpenDm(user.id)}>
             <UserAvatar user={user} />
-            <span className="min-w-0 flex-1 truncate text-left text-sm">{user.displayName || user.username}</span>
+            <span className="min-w-0 flex-1 truncate text-left text-sm">
+              {user.displayName || user.username}
+              <span className="ml-1 font-mono text-xs text-garage-400">#{user.friendCode}</span>
+            </span>
             <span className={user.status === "offline" ? "status-dot offline" : "status-dot"} />
           </button>
         ))}
@@ -784,7 +811,10 @@ function PresencePanel({
         {activeVoiceUsers.map((user) => (
           <div key={user.id} className="user-row">
             <UserAvatar user={user} />
-            <span className="min-w-0 flex-1 truncate text-sm">{user.displayName || user.username}</span>
+            <span className="min-w-0 flex-1 truncate text-sm">
+              {user.displayName || user.username}
+              <span className="ml-1 font-mono text-xs text-garage-400">#{user.friendCode}</span>
+            </span>
             <Radio size={14} className={user.inParty ? "text-signal-blue" : "text-signal-green"} />
           </div>
         ))}
@@ -951,7 +981,10 @@ function PartyPanel({
                 }
               />
               <UserAvatar user={user} />
-              <span className="text-sm">{user.displayName || user.username}</span>
+              <span className="min-w-0 flex-1 truncate text-sm">
+                {user.displayName || user.username}
+                <span className="ml-1 font-mono text-xs text-garage-400">#{user.friendCode}</span>
+              </span>
             </label>
           ))}
         </div>
@@ -968,14 +1001,20 @@ function SettingsPanel({
   apiUrl,
   wsUrl,
   socketState,
+  token,
+  currentUser,
   onClose,
-  onLogout
+  onLogout,
+  onUserUpdated
 }: {
   apiUrl: string;
   wsUrl: string;
   socketState: string;
+  token: string;
+  currentUser: PublicUser;
   onClose: () => void;
   onLogout: () => void;
+  onUserUpdated: (result: AuthResponse) => void;
 }) {
   const [activeTab, setActiveTab] = useState<"devices" | "connection" | "account">("devices");
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -985,6 +1024,18 @@ function SettingsPanel({
   const [previewEnabled, setPreviewEnabled] = useState(false);
   const [deviceError, setDeviceError] = useState<string | null>(null);
   const [micLevel, setMicLevel] = useState(0);
+  const [accountName, setAccountName] = useState(currentUser.username);
+  const [displayName, setDisplayName] = useState(currentUser.displayName ?? currentUser.username);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileMessage, setProfileMessage] = useState<string | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
+  const [showAccountPasswords, setShowAccountPasswords] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const microphones = useMemo(() => devices.filter((device) => device.kind === "audioinput"), [devices]);
@@ -1024,6 +1075,11 @@ function SettingsPanel({
     localStorage.setItem(speakerDeviceStorageKey, selectedSpeakerId);
     window.dispatchEvent(new CustomEvent(speakerDeviceChangeEvent, { detail: selectedSpeakerId }));
   }, [selectedSpeakerId]);
+
+  useEffect(() => {
+    setAccountName(currentUser.username);
+    setDisplayName(currentUser.displayName ?? currentUser.username);
+  }, [currentUser.displayName, currentUser.username]);
 
   useEffect(() => {
     if (!previewEnabled) {
@@ -1100,6 +1156,56 @@ function SettingsPanel({
   }, [loadDevices, previewEnabled, selectedCameraId, selectedMicId]);
 
   const socketTone = socketState === "online" ? "text-signal-green" : socketState === "connecting" ? "text-amber-300" : "text-signal-red";
+
+  async function saveProfile(event: React.FormEvent) {
+    event.preventDefault();
+    setProfileBusy(true);
+    setProfileError(null);
+    setProfileMessage(null);
+
+    try {
+      const result = await apiRequest<AuthResponse>("/me/profile", {
+        method: "PATCH",
+        token,
+        body: jsonBody({ username: accountName, displayName })
+      });
+      onUserUpdated(result);
+      setProfileMessage("Account updated");
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : "Unable to update account");
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function changePassword(event: React.FormEvent) {
+    event.preventDefault();
+    setPasswordBusy(true);
+    setPasswordError(null);
+    setPasswordMessage(null);
+
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError("Passwords do not match");
+      setPasswordBusy(false);
+      return;
+    }
+
+    try {
+      await apiRequest<{ ok: boolean }>("/me/password", {
+        method: "POST",
+        token,
+        body: jsonBody({ currentPassword, newPassword })
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setPasswordMessage("Password updated");
+    } catch (error) {
+      setPasswordError(error instanceof Error ? error.message : "Unable to update password");
+    } finally {
+      setPasswordBusy(false);
+    }
+  }
 
   return (
     <div className="modal-backdrop">
@@ -1237,8 +1343,90 @@ function SettingsPanel({
               <div className="space-y-4">
                 <div>
                   <h3 className="text-lg font-semibold">Account</h3>
-                  <p className="text-sm text-garage-300">Session controls for this desktop client.</p>
+                  <p className="text-sm text-garage-300">Manage your Camp identity on this server.</p>
                 </div>
+
+                <section className="settings-card">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-garage-100">Friend code</p>
+                      <p className="text-xs text-garage-400">Permanent account identifier</p>
+                    </div>
+                    <div className="rounded border border-signal-blue/25 bg-signal-blue/10 px-4 py-2 font-mono text-lg font-semibold text-signal-blue">
+                      #{currentUser.friendCode}
+                    </div>
+                  </div>
+                </section>
+
+                <form className="settings-card" onSubmit={saveProfile}>
+                  <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-garage-100">
+                    <UserPlus size={16} />
+                    Profile
+                  </div>
+                  <label className="field-label">
+                    Account name
+                    <input className="field-input" value={accountName} onChange={(event) => setAccountName(event.target.value)} />
+                  </label>
+                  <label className="field-label">
+                    Display name
+                    <input className="field-input" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+                  </label>
+                  {profileError ? <p className="mb-3 rounded bg-signal-red/10 px-3 py-2 text-sm text-signal-red">{profileError}</p> : null}
+                  {profileMessage ? <p className="mb-3 rounded bg-signal-green/10 px-3 py-2 text-sm text-signal-green">{profileMessage}</p> : null}
+                  <button className="btn-primary" disabled={profileBusy}>
+                    {profileBusy ? "Saving..." : "Save profile"}
+                  </button>
+                </form>
+
+                <form className="settings-card" onSubmit={changePassword}>
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-garage-100">
+                      <Settings size={16} />
+                      Password
+                    </div>
+                    <button
+                      aria-label={showAccountPasswords ? "Hide passwords" : "Show passwords"}
+                      className="icon-ghost"
+                      type="button"
+                      onClick={() => setShowAccountPasswords((value) => !value)}
+                    >
+                      {showAccountPasswords ? <EyeOff size={17} /> : <Eye size={17} />}
+                    </button>
+                  </div>
+                  <label className="field-label">
+                    Current password
+                    <input
+                      className="field-input"
+                      type={showAccountPasswords ? "text" : "password"}
+                      value={currentPassword}
+                      onChange={(event) => setCurrentPassword(event.target.value)}
+                    />
+                  </label>
+                  <label className="field-label">
+                    New password
+                    <input
+                      className="field-input"
+                      type={showAccountPasswords ? "text" : "password"}
+                      value={newPassword}
+                      onChange={(event) => setNewPassword(event.target.value)}
+                    />
+                  </label>
+                  <label className="field-label">
+                    Confirm new password
+                    <input
+                      className="field-input"
+                      type={showAccountPasswords ? "text" : "password"}
+                      value={confirmNewPassword}
+                      onChange={(event) => setConfirmNewPassword(event.target.value)}
+                    />
+                  </label>
+                  {passwordError ? <p className="mb-3 rounded bg-signal-red/10 px-3 py-2 text-sm text-signal-red">{passwordError}</p> : null}
+                  {passwordMessage ? <p className="mb-3 rounded bg-signal-green/10 px-3 py-2 text-sm text-signal-green">{passwordMessage}</p> : null}
+                  <button className="btn-primary" disabled={passwordBusy}>
+                    {passwordBusy ? "Updating..." : "Update password"}
+                  </button>
+                </form>
+
                 <section className="settings-card">
                   <p className="text-sm text-garage-200">Sign out of Camp on this computer.</p>
                   <button className="btn-secondary mt-4" onClick={onLogout}>
