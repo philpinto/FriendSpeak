@@ -36,7 +36,7 @@ function createMainWindow() {
     backgroundColor: "#0b1117",
     title: "Camp",
     webPreferences: {
-      preload: join(__dirname, "../preload/index.js"),
+      preload: join(__dirname, "../preload/index.mjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false
@@ -88,6 +88,18 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle("media:statuses", () => mediaStatuses());
+
+  ipcMain.handle("media:request-access", async (_event, mediaType: "camera" | "microphone") => {
+    if (process.platform !== "darwin") {
+      return { granted: true, statuses: mediaStatuses() };
+    }
+
+    const before = mediaStatuses();
+    const granted = await systemPreferences.askForMediaAccess(mediaType);
+    const after = mediaStatuses();
+    mediaLog("native media access requested", { mediaType, granted, before, after });
+    return { granted, statuses: after };
+  });
 
   ipcMain.handle("media:log", (_event, message: string, details?: unknown) => {
     mediaLog(message, details);

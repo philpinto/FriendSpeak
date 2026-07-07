@@ -106,6 +106,25 @@ function logMedia(message: string, details?: unknown) {
   void window.garageNetDesktop?.logMedia(message, details).catch(() => undefined);
 }
 
+async function requestNativeMediaAccess(mediaType: "camera" | "microphone") {
+  const result = await window.garageNetDesktop?.requestMediaAccess(mediaType);
+  logMedia("native media access result", { mediaType, result });
+  return result?.granted ?? true;
+}
+
+function videoElementDetails(element: HTMLVideoElement) {
+  return {
+    paused: element.paused,
+    readyState: element.readyState,
+    networkState: element.networkState,
+    videoWidth: element.videoWidth,
+    videoHeight: element.videoHeight,
+    clientWidth: element.clientWidth,
+    clientHeight: element.clientHeight,
+    hasSrcObject: Boolean(element.srcObject)
+  };
+}
+
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem(tokenStorageKey));
   const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
@@ -135,6 +154,13 @@ export default function App() {
   const [sharePickerOpen, setSharePickerOpen] = useState(false);
   const [shareLoading, setShareLoading] = useState(false);
   const [sharePermissionBlocked, setSharePermissionBlocked] = useState(false);
+
+  useEffect(() => {
+    logMedia("desktop bridge status", {
+      available: Boolean(window.garageNetDesktop),
+      methods: window.garageNetDesktop ? Object.keys(window.garageNetDesktop).sort() : []
+    });
+  }, []);
 
   const textChannels = useMemo(() => channels.filter((channel) => channel.type === "text"), [channels]);
   const voiceChannels = useMemo(() => channels.filter((channel) => channel.type === "voice"), [channels]);
@@ -386,12 +412,28 @@ export default function App() {
 
     const room = makeRoom();
     await room.connect(response.url, response.token);
-    await room.localParticipant.setMicrophoneEnabled(true, preferredCaptureOptions(micDeviceStorageKey));
+    let microphoneEnabled = false;
+    try {
+      const microphoneGranted = await requestNativeMediaAccess("microphone");
+      if (!microphoneGranted) {
+        throw new Error("Microphone permission was denied.");
+      }
+      await room.localParticipant.setMicrophoneEnabled(true, preferredCaptureOptions(micDeviceStorageKey));
+      microphoneEnabled = true;
+    } catch (cause) {
+      logMedia("microphone enable on join failed", {
+        error: captureErrorDetails(cause),
+        statuses: await window.garageNetDesktop?.getMediaPermissionStatuses()
+      });
+    }
 
     setActiveRoom(room);
     setActiveRoomName(roomName);
-    setMuted(false);
+    setMuted(!microphoneEnabled);
     setDeafened(false);
+    if (!microphoneEnabled) {
+      setError("Joined with microphone muted. Enable Camp in macOS Microphone settings to talk.");
+    }
     socketRef.current?.emit("presence:update", {
       inVoice: kind === "voice",
       inParty: kind === "party",
@@ -441,6 +483,12 @@ export default function App() {
         deviceId: preferredDevice(cameraDeviceStorageKey) ? "preferred" : "system-default",
         statuses: await window.garageNetDesktop?.getMediaPermissionStatuses()
       });
+      if (next) {
+        const cameraGranted = await requestNativeMediaAccess("camera");
+        if (!cameraGranted) {
+          throw new Error("Camera permission was denied.");
+        }
+      }
       await activeRoom.localParticipant.setCameraEnabled(next, preferredCaptureOptions(cameraDeviceStorageKey));
       setCameraOn(next);
       setMediaParticipants(collectParticipants(activeRoom));
@@ -1038,9 +1086,46 @@ function VideoTile({ participant, deafened }: { participant: MediaParticipant; d
     if (!publication?.videoTrack) return;
 
     publication.videoTrack.attach(element);
-    void element.play().catch(() => undefined);
+    logMedia("video tile attached", {
+      participant: participant.isLocal ? "local" : "remote",
+      trackSid,
+      element: videoElementDetails(element)
+    });
+    element.onloadedmetadata = () => {
+      logMedia("video tile loaded metadata", {
+        participant: participant.isLocal ? "local" : "remote",
+        trackSid,
+        element: videoElementDetails(element)
+      });
+    };
+    element.onplaying = () => {
+      logMedia("video tile playing", {
+        participant: participant.isLocal ? "local" : "remote",
+        trackSid,
+        element: videoElementDetails(element)
+      });
+    };
+    void element
+      .play()
+      .then(() => {
+        logMedia("video tile play resolved", {
+          participant: participant.isLocal ? "local" : "remote",
+          trackSid,
+          element: videoElementDetails(element)
+        });
+      })
+      .catch((error) => {
+        logMedia("video tile play failed", {
+          participant: participant.isLocal ? "local" : "remote",
+          trackSid,
+          error: captureErrorDetails(error),
+          element: videoElementDetails(element)
+        });
+      });
 
     return () => {
+      element.onloadedmetadata = null;
+      element.onplaying = null;
       publication.videoTrack?.detach(element);
     };
   }, [participant, trackSid]);
@@ -1378,8 +1463,13 @@ function SettingsPanel({
           micDeviceId: selectedMicId ? "preferred" : "system-default",
           statuses: await window.garageNetDesktop?.getMediaPermissionStatuses()
         });
+        const cameraAccessGranted = await requestNativeMediaAccess("camera");
+        const microphoneAccessGranted = await requestNativeMediaAccess("microphone");
 
         try {
+          if (!cameraAccessGranted) {
+            throw new Error("Camera permission was denied.");
+          }
           const cameraStream = await navigator.mediaDevices.getUserMedia({
             audio: false,
             video: selectedCameraId ? { deviceId: { exact: selectedCameraId } } : true
@@ -1390,6 +1480,9 @@ function SettingsPanel({
         }
 
         try {
+          if (!microphoneAccessGranted) {
+            throw new Error("Microphone permission was denied.");
+          }
           const micStream = await navigator.mediaDevices.getUserMedia({
             audio: selectedMicId ? { deviceId: { exact: selectedMicId } } : true,
             video: false
@@ -1428,8 +1521,29 @@ function SettingsPanel({
         );
 
         if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => undefined);
+          const element = videoRef.current;
+          element.srcObject = stream;
+          element.onloadedmetadata = () => {
+            logMedia("settings preview loaded metadata", { element: videoElementDetails(element) });
+          };
+          element.onplaying = () => {
+            logMedia("settings preview playing", { element: videoElementDetails(element) });
+          };
+          logMedia("settings preview video element assigned", { element: videoElementDetails(element) });
+          await element
+            .play()
+            .then(() => {
+              logMedia("settings preview play resolved", { element: videoElementDetails(element) });
+            })
+            .catch((error) => {
+              logMedia("settings preview play failed", {
+                error: captureErrorDetails(error),
+                element: videoElementDetails(element)
+              });
+            });
+          window.setTimeout(() => {
+            logMedia("settings preview video element settled", { element: videoElementDetails(element) });
+          }, 750);
         }
 
         await loadDevices();
@@ -1474,7 +1588,11 @@ function SettingsPanel({
       window.cancelAnimationFrame(animationFrame);
       previewStream?.getTracks().forEach((track) => track.stop());
       void audioContext?.close();
-      if (videoRef.current) videoRef.current.srcObject = null;
+      if (videoRef.current) {
+        videoRef.current.onloadedmetadata = null;
+        videoRef.current.onplaying = null;
+        videoRef.current.srcObject = null;
+      }
       setCameraPreviewActive(false);
       setMicLevel(0);
     };
