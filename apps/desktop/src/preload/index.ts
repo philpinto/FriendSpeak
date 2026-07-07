@@ -2,7 +2,9 @@ import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("garageNetDesktop", {
   getDesktopSources: () => ipcRenderer.invoke("desktop:get-sources"),
+  getMediaPermissionStatuses: () => ipcRenderer.invoke("media:statuses"),
   getScreenPermissionStatus: () => ipcRenderer.invoke("screen:permission-status"),
+  logMedia: (message: string, details?: unknown) => ipcRenderer.invoke("media:log", message, details),
   openScreenPermissionSettings: () => ipcRenderer.invoke("screen:open-permission-settings"),
   selectDesktopSource: (sourceId: string) => ipcRenderer.invoke("desktop:select-source", sourceId)
 });

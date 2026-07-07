@@ -89,6 +89,23 @@ function screenShareOptions(source?: DesktopSourcePreview): ScreenShareCaptureOp
   };
 }
 
+function captureErrorDetails(cause: unknown) {
+  if (cause instanceof Error) {
+    return {
+      name: cause.name,
+      message: cause.message
+    };
+  }
+
+  return { message: String(cause) };
+}
+
+function logMedia(message: string, details?: unknown) {
+  const suffix = details === undefined ? "" : ` ${JSON.stringify(details)}`;
+  console.info(`[camp:media] ${message}${suffix}`);
+  void window.garageNetDesktop?.logMedia(message, details).catch(() => undefined);
+}
+
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem(tokenStorageKey));
   const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
@@ -417,9 +434,26 @@ export default function App() {
   async function toggleCamera() {
     if (!activeRoom) return;
     const next = !cameraOn;
-    await activeRoom.localParticipant.setCameraEnabled(next, preferredCaptureOptions(cameraDeviceStorageKey));
-    setCameraOn(next);
-    setMediaParticipants(collectParticipants(activeRoom));
+    setError(null);
+    try {
+      logMedia("camera toggle requested", {
+        next,
+        deviceId: preferredDevice(cameraDeviceStorageKey) ? "preferred" : "system-default",
+        statuses: await window.garageNetDesktop?.getMediaPermissionStatuses()
+      });
+      await activeRoom.localParticipant.setCameraEnabled(next, preferredCaptureOptions(cameraDeviceStorageKey));
+      setCameraOn(next);
+      setMediaParticipants(collectParticipants(activeRoom));
+      logMedia("camera toggle completed", { next });
+    } catch (cause) {
+      setCameraOn(false);
+      setMediaParticipants(collectParticipants(activeRoom));
+      logMedia("camera toggle failed", {
+        error: captureErrorDetails(cause),
+        statuses: await window.garageNetDesktop?.getMediaPermissionStatuses()
+      });
+      setError(cause instanceof Error ? cause.message : "Unable to start camera");
+    }
   }
 
   async function toggleScreenShare() {
@@ -441,6 +475,10 @@ export default function App() {
     setSharePermissionBlocked(false);
     try {
       const permission = await window.garageNetDesktop.getScreenPermissionStatus();
+      logMedia("share picker requested", {
+        screenPermission: permission,
+        statuses: await window.garageNetDesktop.getMediaPermissionStatuses()
+      });
       if (permission === "denied" || permission === "restricted") {
         setSharePermissionBlocked(true);
         await window.garageNetDesktop.openScreenPermissionSettings();
@@ -448,6 +486,10 @@ export default function App() {
       }
 
       const sources = await window.garageNetDesktop.getDesktopSources();
+      logMedia("share sources loaded", {
+        displays: sources.filter((source) => source.type === "display").length,
+        windows: sources.filter((source) => source.type === "window").length
+      });
       if (sources.length === 0) {
         setSharePermissionBlocked(true);
         return;
@@ -456,6 +498,10 @@ export default function App() {
       setShareSources(sources);
       setSharePickerOpen(true);
     } catch (cause) {
+      logMedia("share picker failed", {
+        error: captureErrorDetails(cause),
+        statuses: await window.garageNetDesktop?.getMediaPermissionStatuses()
+      });
       setError(cause instanceof Error ? cause.message : "Unable to load share sources");
     } finally {
       setShareLoading(false);
@@ -469,12 +515,21 @@ export default function App() {
       if (source && window.garageNetDesktop) {
         await window.garageNetDesktop.selectDesktopSource(source.id);
       }
+      logMedia("screen share start requested", {
+        source: source ? { id: source.id, name: source.name, type: source.type } : null,
+        statuses: await window.garageNetDesktop?.getMediaPermissionStatuses()
+      });
       await activeRoom.localParticipant.setScreenShareEnabled(true, screenShareOptions(source));
       setScreenShareOn(true);
       setSharePickerOpen(false);
       setSharePermissionBlocked(false);
       setMediaParticipants(collectParticipants(activeRoom));
+      logMedia("screen share start completed", { sourceType: source?.type ?? "browser-default" });
     } catch (cause) {
+      logMedia("screen share start failed", {
+        error: captureErrorDetails(cause),
+        statuses: await window.garageNetDesktop?.getMediaPermissionStatuses()
+      });
       if (window.garageNetDesktop) {
         const permission = await window.garageNetDesktop.getScreenPermissionStatus();
         if (permission === "denied" || permission === "restricted") {
@@ -1314,10 +1369,41 @@ function SettingsPanel({
 
     async function startPreview() {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: selectedMicId ? { deviceId: { exact: selectedMicId } } : true,
-          video: selectedCameraId ? { deviceId: { exact: selectedCameraId } } : true
+        const stream = new MediaStream();
+        let cameraError: unknown = null;
+        let micError: unknown = null;
+
+        logMedia("settings preview requested", {
+          cameraDeviceId: selectedCameraId ? "preferred" : "system-default",
+          micDeviceId: selectedMicId ? "preferred" : "system-default",
+          statuses: await window.garageNetDesktop?.getMediaPermissionStatuses()
         });
+
+        try {
+          const cameraStream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: selectedCameraId ? { deviceId: { exact: selectedCameraId } } : true
+          });
+          cameraStream.getVideoTracks().forEach((track) => stream.addTrack(track));
+        } catch (error) {
+          cameraError = error;
+        }
+
+        try {
+          const micStream = await navigator.mediaDevices.getUserMedia({
+            audio: selectedMicId ? { deviceId: { exact: selectedMicId } } : true,
+            video: false
+          });
+          micStream.getAudioTracks().forEach((track) => stream.addTrack(track));
+        } catch (error) {
+          micError = error;
+        }
+
+        if (stream.getTracks().length === 0) {
+          throw new Error(
+            `Camera: ${captureErrorDetails(cameraError).message}; microphone: ${captureErrorDetails(micError).message}`
+          );
+        }
 
         if (stopped) {
           stream.getTracks().forEach((track) => track.stop());
@@ -1327,6 +1413,19 @@ function SettingsPanel({
         previewStream = stream;
         setDeviceError(null);
         setCameraPreviewActive(stream.getVideoTracks().some((track) => track.readyState === "live"));
+        logMedia("settings preview stream started", {
+          audioTracks: stream.getAudioTracks().map((track) => ({ label: track.label, enabled: track.enabled, readyState: track.readyState })),
+          videoTracks: stream.getVideoTracks().map((track) => ({ label: track.label, enabled: track.enabled, readyState: track.readyState })),
+          cameraError: cameraError ? captureErrorDetails(cameraError) : null,
+          micError: micError ? captureErrorDetails(micError) : null
+        });
+        setDeviceError(
+          cameraError
+            ? `Camera unavailable: ${captureErrorDetails(cameraError).message}`
+            : micError
+              ? `Microphone unavailable: ${captureErrorDetails(micError).message}`
+              : null
+        );
 
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -1360,6 +1459,10 @@ function SettingsPanel({
       } catch (error) {
         setPreviewEnabled(false);
         setCameraPreviewActive(false);
+        logMedia("settings preview failed", {
+          error: captureErrorDetails(error),
+          statuses: await window.garageNetDesktop?.getMediaPermissionStatuses()
+        });
         setDeviceError(error instanceof Error ? error.message : "Unable to start camera or microphone preview.");
       }
     }

@@ -6,6 +6,27 @@ app.setName("Camp");
 const isDev = !app.isPackaged;
 let selectedDesktopSourceId: string | null = null;
 
+function mediaLog(message: string, details?: unknown) {
+  const suffix = details === undefined ? "" : ` ${JSON.stringify(details)}`;
+  console.log(`[camp:media] ${message}${suffix}`);
+}
+
+function mediaStatuses() {
+  if (process.platform !== "darwin") {
+    return {
+      camera: "granted",
+      microphone: "granted",
+      screen: "granted"
+    };
+  }
+
+  return {
+    camera: systemPreferences.getMediaAccessStatus("camera"),
+    microphone: systemPreferences.getMediaAccessStatus("microphone"),
+    screen: systemPreferences.getMediaAccessStatus("screen")
+  };
+}
+
 function createMainWindow() {
   const win = new BrowserWindow({
     width: 1280,
@@ -27,6 +48,12 @@ function createMainWindow() {
     return { action: "deny" };
   });
 
+  win.webContents.on("console-message", (_event, level, message, line, sourceId) => {
+    if (message.includes("[camp:media]")) {
+      console.log(`[camp:renderer:${level}] ${message} (${sourceId}:${line})`);
+    }
+  });
+
   if (isDev && process.env.ELECTRON_RENDERER_URL) {
     void win.loadURL(process.env.ELECTRON_RENDERER_URL);
   } else {
@@ -36,13 +63,20 @@ function createMainWindow() {
 
 app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    mediaLog("permission request", { permission, statuses: mediaStatuses() });
     callback(["media", "display-capture"].includes(permission));
   });
 
   ipcMain.handle("desktop:get-sources", async () => {
+    mediaLog("desktop source request started", { statuses: mediaStatuses() });
     const sources = await desktopCapturer.getSources({
       types: ["screen", "window"],
       thumbnailSize: { width: 640, height: 360 }
+    });
+    mediaLog("desktop source request finished", {
+      displays: sources.filter((source) => source.id.startsWith("screen:")).length,
+      windows: sources.filter((source) => !source.id.startsWith("screen:")).length,
+      statuses: mediaStatuses()
     });
 
     return sources.map((source) => ({
@@ -53,12 +87,17 @@ app.whenReady().then(() => {
     }));
   });
 
-  ipcMain.handle("screen:permission-status", () => {
-    if (process.platform !== "darwin") {
-      return "granted";
-    }
+  ipcMain.handle("media:statuses", () => mediaStatuses());
 
-    return systemPreferences.getMediaAccessStatus("screen");
+  ipcMain.handle("media:log", (_event, message: string, details?: unknown) => {
+    mediaLog(message, details);
+    return { ok: true };
+  });
+
+  ipcMain.handle("screen:permission-status", () => {
+    const status = mediaStatuses().screen;
+    mediaLog("screen permission status", { status });
+    return status;
   });
 
   ipcMain.handle("screen:open-permission-settings", async () => {
@@ -71,11 +110,14 @@ app.whenReady().then(() => {
 
   ipcMain.handle("desktop:select-source", async (_event, sourceId: string) => {
     selectedDesktopSourceId = sourceId;
+    mediaLog("desktop source selected", { sourceId });
     return { ok: true };
   });
 
   session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    mediaLog("display media request", { selectedDesktopSourceId, statuses: mediaStatuses() });
     if (!selectedDesktopSourceId) {
+      mediaLog("display media request rejected because no source was selected");
       callback({});
       return;
     }
@@ -88,12 +130,21 @@ app.whenReady().then(() => {
     selectedDesktopSourceId = null;
 
     if (!selected) {
+      mediaLog("display media request rejected because selected source disappeared");
       callback({});
       return;
     }
 
+    mediaLog("display media request approved", { sourceId: selected.id, sourceName: selected.name });
     callback({ video: selected });
   }, { useSystemPicker: false });
+
+  mediaLog("app ready", {
+    appPath: app.getAppPath(),
+    userData: app.getPath("userData"),
+    packaged: app.isPackaged,
+    statuses: mediaStatuses()
+  });
 
   createMainWindow();
 
