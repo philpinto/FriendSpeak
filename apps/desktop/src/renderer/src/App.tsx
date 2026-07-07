@@ -1719,6 +1719,9 @@ function SettingsPanel({
       if (kind === "camera" || kind === "microphone") {
         await window.garageNetDesktop?.requestMediaAccess(kind);
       }
+      if (kind === "screen") {
+        await window.garageNetDesktop?.getDesktopSources().catch(() => []);
+      }
 
       await window.garageNetDesktop?.openMediaPermissionSettings(kind);
       await loadPermissionStatuses();
@@ -1881,6 +1884,9 @@ function SettingsPanel({
                     onOpen={() => void openPermission("screen")}
                   />
                 </div>
+                <p className="text-xs text-garage-400">
+                  macOS may list this permission under Camp or a Camp Helper entry. Toggle the matching entry on, then return here and refresh.
+                </p>
               </div>
             ) : null}
 
