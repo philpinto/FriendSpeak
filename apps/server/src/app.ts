@@ -17,7 +17,8 @@ export async function buildServer() {
 
   await app.register(cors, {
     origin: true,
-    credentials: true
+    credentials: true,
+    methods: ["GET", "HEAD", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"]
   });
   await app.register(cookie);
   await app.register(sensible);
