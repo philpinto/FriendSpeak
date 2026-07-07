@@ -1,0 +1,1020 @@
+import {
+  Camera,
+  ChevronRight,
+  Hash,
+  Headphones,
+  LogOut,
+  MessageCircle,
+  Mic,
+  MicOff,
+  MonitorUp,
+  PhoneCall,
+  PhoneOff,
+  Plus,
+  Radio,
+  ScreenShare,
+  Send,
+  Settings,
+  UserPlus,
+  Users,
+  Volume2,
+  VolumeX
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { io, type Socket } from "socket.io-client";
+import { Track } from "livekit-client";
+import type { Room, TrackPublication } from "livekit-client";
+import type {
+  ChannelSummary,
+  ChatMessage,
+  DmThreadSummary,
+  PartySummary,
+  PresenceState,
+  PublicUser
+} from "@garagenet/shared";
+import { apiRequest, jsonBody } from "./lib/api";
+import { API_URL, WS_URL } from "./lib/config";
+import { attachRoomListeners, collectParticipants, makeRoom, type MediaParticipant } from "./lib/livekit";
+
+type View =
+  | { kind: "channel"; channelId: string }
+  | { kind: "dm"; threadId: string }
+  | { kind: "settings" };
+
+interface AuthResponse {
+  accessToken: string;
+  user: PublicUser;
+}
+
+interface ServerResponse {
+  id: string;
+  name: string;
+  channels: ChannelSummary[];
+  members: PublicUser[];
+}
+
+interface LiveKitTokenResponse {
+  token: string;
+  url: string;
+  roomName: string;
+}
+
+const tokenStorageKey = "garagenet.accessToken";
+
+export default function App() {
+  const [token, setToken] = useState(() => localStorage.getItem(tokenStorageKey));
+  const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
+  const [serverName, setServerName] = useState("GarageNet");
+  const [channels, setChannels] = useState<ChannelSummary[]>([]);
+  const [users, setUsers] = useState<PublicUser[]>([]);
+  const [dmThreads, setDmThreads] = useState<DmThreadSummary[]>([]);
+  const [view, setView] = useState<View>({ kind: "channel", channelId: "" });
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [socketState, setSocketState] = useState<"offline" | "connecting" | "online">("offline");
+  const [typingUserIds, setTypingUserIds] = useState<string[]>([]);
+  const [party, setParty] = useState<PartySummary | null>(null);
+  const [partyPanelOpen, setPartyPanelOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activeRoom, setActiveRoom] = useState<Room | null>(null);
+  const [activeRoomName, setActiveRoomName] = useState<string | null>(null);
+  const [mediaParticipants, setMediaParticipants] = useState<MediaParticipant[]>([]);
+  const [muted, setMuted] = useState(false);
+  const [deafened, setDeafened] = useState(false);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [screenShareOn, setScreenShareOn] = useState(false);
+  const socketRef = useRef<Socket | null>(null);
+
+  const textChannels = useMemo(() => channels.filter((channel) => channel.type === "text"), [channels]);
+  const voiceChannels = useMemo(() => channels.filter((channel) => channel.type === "voice"), [channels]);
+  const selectedChannel = view.kind === "channel" ? channels.find((channel) => channel.id === view.channelId) : null;
+  const selectedDm = view.kind === "dm" ? dmThreads.find((thread) => thread.id === view.threadId) : null;
+  const onlineUsers = useMemo(() => users.filter((user) => user.status !== "offline"), [users]);
+  const activeVoiceUsers = useMemo(() => users.filter((user) => user.inVoice || user.inParty), [users]);
+
+  const loadBootstrap = useCallback(async () => {
+    if (!token) return;
+    setLoading(true);
+    setError(null);
+
+    try {
+      const [me, server, dms] = await Promise.all([
+        apiRequest<{ user: PublicUser }>("/me", { token }),
+        apiRequest<ServerResponse>("/server", { token }),
+        apiRequest<{ threads: DmThreadSummary[] }>("/dms", { token })
+      ]);
+
+      setCurrentUser(me.user);
+      setServerName(server.name);
+      setChannels(server.channels);
+      setUsers(server.members);
+      setDmThreads(dms.threads);
+
+      const firstText = server.channels.find((channel) => channel.type === "text");
+      setView((previous) => {
+        if (previous.kind === "channel" && previous.channelId) return previous;
+        return firstText ? { kind: "channel", channelId: firstText.id } : previous;
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to load GarageNet");
+      localStorage.removeItem(tokenStorageKey);
+      setToken(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    void loadBootstrap();
+  }, [loadBootstrap]);
+
+  useEffect(() => {
+    if (!token) return;
+
+    setSocketState("connecting");
+    const socket = io(WS_URL, {
+      transports: ["websocket"],
+      auth: { token }
+    });
+
+    socketRef.current = socket;
+    socket.on("connect", () => setSocketState("online"));
+    socket.on("disconnect", () => setSocketState("offline"));
+    socket.on("connect_error", (cause) => {
+      setSocketState("offline");
+      setError(cause.message);
+    });
+
+    socket.on("message:new", (message: ChatMessage) => {
+      setMessages((previous) => appendMessage(previous, message));
+    });
+
+    socket.on("dm:new", (message: ChatMessage) => {
+      setMessages((previous) => appendMessage(previous, message));
+      void refreshDms(token, setDmThreads);
+    });
+
+    socket.on("presence:changed", (presence: PresenceState) => {
+      setUsers((previous) =>
+        previous.map((user) =>
+          user.id === presence.userId
+            ? { ...user, status: presence.status, inVoice: presence.inVoice, inParty: presence.inParty }
+            : user
+        )
+      );
+    });
+
+    socket.on("typing:changed", (event: { userId: string; isTyping: boolean }) => {
+      setTypingUserIds((previous) =>
+        event.isTyping
+          ? Array.from(new Set([...previous, event.userId]))
+          : previous.filter((userId) => userId !== event.userId)
+      );
+    });
+
+    socket.on("party:created", (nextParty: PartySummary) => {
+      if (nextParty.participantIds.includes(currentUser?.id ?? "") || nextParty.invitedUserIds.includes(currentUser?.id ?? "")) {
+        setParty(nextParty);
+      }
+    });
+
+    socket.on("party:invited", (payload: { party: PartySummary; userId?: string; userIds?: string[] }) => {
+      const id = currentUser?.id;
+      if (id && (payload.userId === id || payload.userIds?.includes(id) || payload.party.invitedUserIds.includes(id))) {
+        setParty(payload.party);
+        setPartyPanelOpen(true);
+      }
+    });
+
+    socket.on("party:joined", (payload: { party: PartySummary }) => setParty(payload.party));
+    socket.on("party:left", (payload: { party?: PartySummary | null }) => setParty(payload.party ?? null));
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+      setSocketState("offline");
+    };
+  }, [currentUser?.id, token]);
+
+  useEffect(() => {
+    if (!token) return;
+    setTypingUserIds([]);
+
+    if (view.kind === "channel" && view.channelId) {
+      socketRef.current?.emit("channel:join", view.channelId);
+      void apiRequest<{ messages: ChatMessage[] }>(`/channels/${view.channelId}/messages`, { token }).then((data) =>
+        setMessages(data.messages)
+      );
+
+      return () => {
+        socketRef.current?.emit("channel:leave", view.channelId);
+      };
+    }
+
+    if (view.kind === "dm") {
+      socketRef.current?.emit("dm:join", view.threadId);
+      void apiRequest<{ messages: ChatMessage[] }>(`/dms/${view.threadId}/messages`, { token }).then((data) =>
+        setMessages(data.messages)
+      );
+    }
+  }, [token, view]);
+
+  useEffect(() => {
+    if (!activeRoom) {
+      setMediaParticipants([]);
+      return;
+    }
+
+    const onChange = () => setMediaParticipants(collectParticipants(activeRoom));
+    onChange();
+    return attachRoomListeners(activeRoom, onChange);
+  }, [activeRoom]);
+
+  async function handleAuth(mode: "login" | "register", payload: { username: string; password: string; displayName?: string }) {
+    setError(null);
+    const result = await apiRequest<AuthResponse>(`/auth/${mode}`, {
+      method: "POST",
+      body: jsonBody(payload)
+    });
+
+    localStorage.setItem(tokenStorageKey, result.accessToken);
+    setToken(result.accessToken);
+    setCurrentUser(result.user);
+  }
+
+  async function logout() {
+    if (token) {
+      await apiRequest("/auth/logout", { method: "POST", token }).catch(() => undefined);
+    }
+    localStorage.removeItem(tokenStorageKey);
+    setToken(null);
+    setCurrentUser(null);
+    await leaveRoom();
+  }
+
+  async function sendMessage() {
+    const content = draft.trim();
+    if (!content || !token) return;
+    setDraft("");
+
+    if (view.kind === "channel") {
+      socketRef.current?.emit("message:send", { channelId: view.channelId, content }, (ack: { ok: boolean; error?: string }) => {
+        if (!ack.ok) setError(ack.error ?? "Unable to send message");
+      });
+    }
+
+    if (view.kind === "dm") {
+      socketRef.current?.emit("dm:send", { dmThreadId: view.threadId, content }, (ack: { ok: boolean; error?: string }) => {
+        if (!ack.ok) setError(ack.error ?? "Unable to send DM");
+      });
+    }
+  }
+
+  async function openDm(userId: string) {
+    if (!token) return;
+    const response = await apiRequest<{ thread: DmThreadSummary }>(`/dms/${userId}`, {
+      method: "POST",
+      token
+    });
+    setDmThreads((previous) => upsertThread(previous, response.thread));
+    setView({ kind: "dm", threadId: response.thread.id });
+  }
+
+  async function joinVoiceChannel(channelId: string) {
+    await connectLiveKitRoom(`voice:${channelId}`, "voice");
+  }
+
+  async function joinParty(nextParty = party) {
+    if (!nextParty) return;
+    socketRef.current?.emit("party:join", { partyId: nextParty.id });
+    await connectLiveKitRoom(nextParty.roomName, "party");
+  }
+
+  async function createParty(invitedUserIds: string[]) {
+    socketRef.current?.emit("party:create", { userIds: invitedUserIds }, async (ack: { ok: boolean; party?: PartySummary; error?: string }) => {
+      if (!ack.ok || !ack.party) {
+        setError(ack.error ?? "Unable to create party");
+        return;
+      }
+      setParty(ack.party);
+      setPartyPanelOpen(true);
+      await joinParty(ack.party);
+    });
+  }
+
+  async function connectLiveKitRoom(roomName: string, kind: "voice" | "party" | "dmcall") {
+    if (!token) return;
+    await leaveRoom();
+    setError(null);
+
+    const response = await apiRequest<LiveKitTokenResponse>("/livekit/token", {
+      method: "POST",
+      token,
+      body: jsonBody({ roomName, kind })
+    });
+
+    const room = makeRoom();
+    await room.connect(response.url, response.token);
+    await room.localParticipant.setMicrophoneEnabled(true);
+
+    setActiveRoom(room);
+    setActiveRoomName(roomName);
+    setMuted(false);
+    setDeafened(false);
+    socketRef.current?.emit("presence:update", {
+      inVoice: kind === "voice",
+      inParty: kind === "party",
+      voiceRoomName: kind === "voice" ? roomName : null,
+      partyId: kind === "party" ? roomName.replace("party:", "") : null
+    });
+  }
+
+  async function leaveRoom() {
+    if (activeRoom) {
+      activeRoom.disconnect();
+    }
+    setActiveRoom(null);
+    setActiveRoomName(null);
+    setMediaParticipants([]);
+    setCameraOn(false);
+    setScreenShareOn(false);
+    socketRef.current?.emit("presence:update", {
+      inVoice: false,
+      inParty: false,
+      voiceRoomName: null,
+      partyId: null
+    });
+  }
+
+  async function toggleMute() {
+    if (!activeRoom) {
+      setMuted((value) => !value);
+      return;
+    }
+    const nextMuted = !muted;
+    await activeRoom.localParticipant.setMicrophoneEnabled(!nextMuted);
+    setMuted(nextMuted);
+  }
+
+  function toggleDeafen() {
+    setDeafened((value) => !value);
+  }
+
+  async function toggleCamera() {
+    if (!activeRoom) return;
+    const next = !cameraOn;
+    await activeRoom.localParticipant.setCameraEnabled(next);
+    setCameraOn(next);
+    setMediaParticipants(collectParticipants(activeRoom));
+  }
+
+  async function toggleScreenShare() {
+    if (!activeRoom) return;
+    const next = !screenShareOn;
+    await activeRoom.localParticipant.setScreenShareEnabled(next);
+    setScreenShareOn(next);
+    setMediaParticipants(collectParticipants(activeRoom));
+  }
+
+  if (!token || !currentUser) {
+    return <AuthScreen error={error} loading={loading} onSubmit={handleAuth} />;
+  }
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-garage-950 text-garage-50">
+      <aside className="flex w-72 shrink-0 flex-col border-r border-white/[0.08] bg-garage-900">
+        <div className="flex h-16 items-center gap-3 border-b border-white/[0.08] px-4">
+          <div className="grid h-10 w-10 place-items-center rounded bg-signal-blue/15 text-signal-blue">
+            <Radio size={22} />
+          </div>
+          <div className="min-w-0">
+            <h1 className="truncate text-base font-semibold">{serverName}</h1>
+            <p className="text-xs text-garage-300">Private friend net</p>
+          </div>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-3 py-4">
+          <SidebarSection title="Text Channels">
+            {textChannels.map((channel) => (
+              <ChannelButton
+                key={channel.id}
+                active={view.kind === "channel" && view.channelId === channel.id}
+                icon={<Hash size={16} />}
+                label={channel.name}
+                onClick={() => setView({ kind: "channel", channelId: channel.id })}
+              />
+            ))}
+          </SidebarSection>
+
+          <SidebarSection title="Voice Channels">
+            {voiceChannels.map((channel) => (
+              <ChannelButton
+                key={channel.id}
+                active={activeRoomName === `voice:${channel.id}`}
+                icon={<Volume2 size={16} />}
+                label={channel.name}
+                onClick={() => void joinVoiceChannel(channel.id)}
+              />
+            ))}
+          </SidebarSection>
+
+          <SidebarSection title="Direct Messages">
+            {dmThreads.map((thread) => {
+              const other = thread.participants.find((participant) => participant.id !== currentUser.id);
+              return (
+                <ChannelButton
+                  key={thread.id}
+                  active={view.kind === "dm" && view.threadId === thread.id}
+                  icon={<MessageCircle size={16} />}
+                  label={other?.displayName || other?.username || "DM"}
+                  onClick={() => setView({ kind: "dm", threadId: thread.id })}
+                />
+              );
+            })}
+          </SidebarSection>
+        </nav>
+
+        <div className="border-t border-white/[0.08] p-3">
+          <VoiceStatus roomName={activeRoomName} muted={muted} deafened={deafened} onLeave={() => void leaveRoom()} />
+          <div className="mt-3 flex items-center gap-2 rounded bg-garage-850 p-2">
+            <UserAvatar user={currentUser} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{currentUser.displayName || currentUser.username}</p>
+              <p className="text-xs text-signal-green">online</p>
+            </div>
+            <IconButton title={muted ? "Unmute" : "Mute"} active={muted} onClick={() => void toggleMute()}>
+              {muted ? <MicOff size={17} /> : <Mic size={17} />}
+            </IconButton>
+            <IconButton title={deafened ? "Undeafen" : "Deafen"} active={deafened} onClick={toggleDeafen}>
+              {deafened ? <VolumeX size={17} /> : <Headphones size={17} />}
+            </IconButton>
+            <IconButton title="Settings" onClick={() => setSettingsOpen(true)}>
+              <Settings size={17} />
+            </IconButton>
+          </div>
+        </div>
+      </aside>
+
+      <main className="flex min-w-0 flex-1 flex-col bg-garage-950">
+        <header className="flex h-16 shrink-0 items-center justify-between border-b border-white/[0.08] px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            {view.kind === "channel" ? <Hash className="text-garage-300" size={20} /> : <MessageCircle className="text-garage-300" size={20} />}
+            <div className="min-w-0">
+              <h2 className="truncate text-base font-semibold">
+                {view.kind === "channel" ? selectedChannel?.name ?? "Channel" : dmTitle(selectedDm ?? undefined, currentUser.id)}
+              </h2>
+              <p className="text-xs text-garage-300">
+                {socketState === "online" ? "Realtime connected" : socketState === "connecting" ? "Connecting" : "Offline"}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button className="btn-secondary" onClick={() => setPartyPanelOpen(true)}>
+              <UserPlus size={16} />
+              Party
+            </button>
+            <button className="btn-secondary" onClick={() => setSettingsOpen(true)}>
+              <Settings size={16} />
+              Settings
+            </button>
+          </div>
+        </header>
+
+        <div className="flex min-h-0 flex-1">
+          <section className="flex min-w-0 flex-1 flex-col">
+            {error ? <div className="mx-5 mt-4 rounded border border-signal-red/30 bg-signal-red/10 px-3 py-2 text-sm text-signal-red">{error}</div> : null}
+            <MessageList messages={messages} typingUserIds={typingUserIds} users={users} currentUserId={currentUser.id} />
+            {view.kind === "settings" ? null : (
+              <MessageComposer
+                draft={draft}
+                placeholder={view.kind === "channel" ? `Message #${selectedChannel?.name ?? "channel"}` : "Message DM"}
+                onDraftChange={setDraft}
+                onSend={() => void sendMessage()}
+              />
+            )}
+          </section>
+
+          <aside className="hidden w-80 shrink-0 border-l border-white/[0.08] bg-garage-900/70 xl:flex xl:flex-col">
+            <PresencePanel users={users} onlineUsers={onlineUsers} activeVoiceUsers={activeVoiceUsers} currentUserId={currentUser.id} onOpenDm={(id) => void openDm(id)} />
+            <MediaPanel
+              roomName={activeRoomName}
+              participants={mediaParticipants}
+              cameraOn={cameraOn}
+              screenShareOn={screenShareOn}
+              deafened={deafened}
+              onCamera={() => void toggleCamera()}
+              onScreenShare={() => void toggleScreenShare()}
+              onLeave={() => void leaveRoom()}
+            />
+          </aside>
+        </div>
+      </main>
+
+      {partyPanelOpen ? (
+        <PartyPanel
+          users={users.filter((user) => user.id !== currentUser.id)}
+          party={party}
+          onClose={() => setPartyPanelOpen(false)}
+          onCreate={(ids) => void createParty(ids)}
+          onJoin={() => void joinParty()}
+        />
+      ) : null}
+
+      {settingsOpen ? (
+        <SettingsPanel
+          apiUrl={API_URL}
+          wsUrl={WS_URL}
+          socketState={socketState}
+          onClose={() => setSettingsOpen(false)}
+          onLogout={() => void logout()}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function AuthScreen(props: {
+  error: string | null;
+  loading: boolean;
+  onSubmit: (mode: "login" | "register", payload: { username: string; password: string; displayName?: string }) => Promise<void>;
+}) {
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [username, setUsername] = useState("admin");
+  const [password, setPassword] = useState("password");
+  const [displayName, setDisplayName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setLocalError(null);
+    try {
+      await props.onSubmit(mode, { username, password, displayName: displayName || username });
+    } catch (cause) {
+      setLocalError(cause instanceof Error ? cause.message : "Authentication failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="grid min-h-screen place-items-center bg-garage-950 px-5 text-garage-50">
+      <form className="w-full max-w-md rounded-lg border border-white/10 bg-garage-900 p-6 shadow-2xl shadow-black/30" onSubmit={submit}>
+        <div className="mb-6 flex items-center gap-3">
+          <div className="grid h-11 w-11 place-items-center rounded bg-signal-blue/15 text-signal-blue">
+            <Radio size={24} />
+          </div>
+          <div>
+            <h1 className="text-2xl font-semibold">GarageNet</h1>
+            <p className="text-sm text-garage-300">Sign in to the private server</p>
+          </div>
+        </div>
+        <div className="mb-5 grid grid-cols-2 rounded bg-garage-850 p-1">
+          <button type="button" className={mode === "login" ? "segmented-active" : "segmented"} onClick={() => setMode("login")}>
+            Login
+          </button>
+          <button type="button" className={mode === "register" ? "segmented-active" : "segmented"} onClick={() => setMode("register")}>
+            Register
+          </button>
+        </div>
+        <label className="field-label">
+          Username
+          <input className="field-input" value={username} onChange={(event) => setUsername(event.target.value)} />
+        </label>
+        {mode === "register" ? (
+          <label className="field-label">
+            Display name
+            <input className="field-input" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+          </label>
+        ) : null}
+        <label className="field-label">
+          Password
+          <input className="field-input" type="password" value={password} onChange={(event) => setPassword(event.target.value)} />
+        </label>
+        {props.error || localError ? <p className="mb-4 rounded bg-signal-red/10 px-3 py-2 text-sm text-signal-red">{props.error || localError}</p> : null}
+        <button className="btn-primary w-full justify-center" disabled={busy || props.loading}>
+          {busy ? "Working..." : mode === "login" ? "Login" : "Create account"}
+        </button>
+      </form>
+    </main>
+  );
+}
+
+function SidebarSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="mb-5">
+      <h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wide text-garage-300">{title}</h3>
+      <div className="space-y-1">{children}</div>
+    </section>
+  );
+}
+
+function ChannelButton({ active, icon, label, onClick }: { active: boolean; icon: React.ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button className={`nav-row ${active ? "nav-row-active" : ""}`} onClick={onClick}>
+      {icon}
+      <span className="truncate">{label}</span>
+    </button>
+  );
+}
+
+function MessageList({
+  messages,
+  typingUserIds,
+  users,
+  currentUserId
+}: {
+  messages: ChatMessage[];
+  typingUserIds: string[];
+  users: PublicUser[];
+  currentUserId: string;
+}) {
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+      <div className="mx-auto max-w-4xl space-y-4">
+        {messages.length === 0 ? (
+          <div className="rounded-lg border border-white/[0.08] bg-garage-900/60 p-6 text-center text-garage-300">
+            <MessageCircle className="mx-auto mb-3 text-garage-400" />
+            No messages yet. Start the thread.
+          </div>
+        ) : (
+          messages.map((message) => (
+            <article key={message.id} className="message-row">
+              <UserAvatar user={message.author} />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span className="font-medium text-garage-50">{message.author.displayName || message.author.username}</span>
+                  {message.author.id === currentUserId ? <span className="text-xs text-signal-blue">you</span> : null}
+                  <time className="text-xs text-garage-400">{formatTime(message.createdAt)}</time>
+                </div>
+                <p className="whitespace-pre-wrap break-words text-sm leading-6 text-garage-100">{message.content}</p>
+              </div>
+            </article>
+          ))
+        )}
+        {typingUserIds.length > 0 ? (
+          <p className="text-xs text-garage-300">
+            {typingUserIds
+              .map((id) => users.find((user) => user.id === id)?.displayName || users.find((user) => user.id === id)?.username)
+              .filter(Boolean)
+              .join(", ")}{" "}
+            typing
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function MessageComposer({
+  draft,
+  placeholder,
+  onDraftChange,
+  onSend
+}: {
+  draft: string;
+  placeholder: string;
+  onDraftChange: (value: string) => void;
+  onSend: () => void;
+}) {
+  return (
+    <div className="border-t border-white/[0.08] p-4">
+      <div className="mx-auto flex max-w-4xl items-end gap-2 rounded-lg border border-white/[0.08] bg-garage-900 p-2">
+        <textarea
+          className="max-h-36 min-h-11 flex-1 resize-none bg-transparent px-2 py-2 text-sm text-garage-50 outline-none placeholder:text-garage-400"
+          placeholder={placeholder}
+          value={draft}
+          onChange={(event) => onDraftChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              onSend();
+            }
+          }}
+        />
+        <button className="icon-primary" title="Send" onClick={onSend}>
+          <Send size={18} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PresencePanel({
+  users,
+  onlineUsers,
+  activeVoiceUsers,
+  currentUserId,
+  onOpenDm
+}: {
+  users: PublicUser[];
+  onlineUsers: PublicUser[];
+  activeVoiceUsers: PublicUser[];
+  currentUserId: string;
+  onOpenDm: (id: string) => void;
+}) {
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <PanelTitle icon={<Users size={16} />} label={`Online ${onlineUsers.length}/${users.length}`} />
+      <div className="mt-3 space-y-2">
+        {users.map((user) => (
+          <button key={user.id} className="user-row" disabled={user.id === currentUserId} onClick={() => onOpenDm(user.id)}>
+            <UserAvatar user={user} />
+            <span className="min-w-0 flex-1 truncate text-left text-sm">{user.displayName || user.username}</span>
+            <span className={user.status === "offline" ? "status-dot offline" : "status-dot"} />
+          </button>
+        ))}
+      </div>
+      <PanelTitle icon={<PhoneCall size={16} />} label="Voice / Party" className="mt-6" />
+      <div className="mt-3 space-y-2">
+        {activeVoiceUsers.length === 0 ? <p className="text-sm text-garage-400">Nobody is in voice yet.</p> : null}
+        {activeVoiceUsers.map((user) => (
+          <div key={user.id} className="user-row">
+            <UserAvatar user={user} />
+            <span className="min-w-0 flex-1 truncate text-sm">{user.displayName || user.username}</span>
+            <Radio size={14} className={user.inParty ? "text-signal-blue" : "text-signal-green"} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function MediaPanel({
+  roomName,
+  participants,
+  cameraOn,
+  screenShareOn,
+  deafened,
+  onCamera,
+  onScreenShare,
+  onLeave
+}: {
+  roomName: string | null;
+  participants: MediaParticipant[];
+  cameraOn: boolean;
+  screenShareOn: boolean;
+  deafened: boolean;
+  onCamera: () => void;
+  onScreenShare: () => void;
+  onLeave: () => void;
+}) {
+  if (!roomName) {
+    return (
+      <div className="border-t border-white/[0.08] p-4">
+        <PanelTitle icon={<MonitorUp size={16} />} label="Media" />
+        <p className="mt-3 text-sm text-garage-400">Join a voice channel or party to start audio, video, or screen share.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="border-t border-white/[0.08] p-4">
+      <PanelTitle icon={<MonitorUp size={16} />} label="Media" />
+      <p className="mt-1 truncate text-xs text-garage-400">{roomName}</p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        {participants.map((participant) => (
+          <VideoTile key={participant.id} participant={participant} deafened={deafened} />
+        ))}
+      </div>
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        <button className={cameraOn ? "media-button active" : "media-button"} onClick={onCamera}>
+          <Camera size={16} />
+          Camera
+        </button>
+        <button className={screenShareOn ? "media-button active" : "media-button"} onClick={onScreenShare}>
+          <ScreenShare size={16} />
+          Share
+        </button>
+        <button className="media-button danger" onClick={onLeave}>
+          <PhoneOff size={16} />
+          Leave
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function VideoTile({ participant, deafened }: { participant: MediaParticipant; deafened: boolean }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const trackSid = participant.screenTrackSid ?? participant.cameraTrackSid;
+
+  useEffect(() => {
+    const element = videoRef.current;
+    if (!element || !trackSid) return;
+    const publication = getPublications(participant.participant).find((item) => item.trackSid === trackSid);
+    publication?.videoTrack?.attach(element);
+
+    return () => {
+      publication?.videoTrack?.detach(element);
+    };
+  }, [participant.participant, trackSid]);
+
+  useEffect(() => {
+    const element = audioRef.current;
+    if (!element || participant.isLocal) return;
+    const publication = getPublications(participant.participant).find((item) => item.kind === Track.Kind.Audio);
+    publication?.audioTrack?.attach(element);
+    element.muted = deafened;
+
+    return () => {
+      publication?.audioTrack?.detach(element);
+    };
+  }, [deafened, participant.isLocal, participant.participant]);
+
+  return (
+    <div className={participant.isSpeaking ? "video-tile speaking" : "video-tile"}>
+      {trackSid ? <video ref={videoRef} autoPlay playsInline muted={participant.isLocal} /> : <UserAvatar user={{ username: participant.name, displayName: participant.name, avatarUrl: null, status: "online" }} size="lg" />}
+      {!participant.isLocal ? <audio ref={audioRef} autoPlay /> : null}
+      <span className="video-label">{participant.isLocal ? "You" : participant.name}</span>
+    </div>
+  );
+}
+
+function getPublications(participant: MediaParticipant["participant"]) {
+  const values = participant.trackPublications.values() as unknown as Iterable<TrackPublication>;
+  return Array.from(values);
+}
+
+function PartyPanel({
+  users,
+  party,
+  onClose,
+  onCreate,
+  onJoin
+}: {
+  users: PublicUser[];
+  party: PartySummary | null;
+  onClose: () => void;
+  onCreate: (userIds: string[]) => void;
+  onJoin: () => void;
+}) {
+  const [selected, setSelected] = useState<string[]>([]);
+
+  return (
+    <div className="modal-backdrop">
+      <section className="modal-panel">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-semibold">Party Chat</h2>
+            <p className="text-sm text-garage-300">Temporary private voice room</p>
+          </div>
+          <button className="icon-ghost" onClick={onClose}>
+            <ChevronRight size={20} />
+          </button>
+        </div>
+        {party ? (
+          <div className="mt-5 rounded border border-signal-blue/30 bg-signal-blue/10 p-3">
+            <p className="text-sm font-medium text-signal-blue">Party ready</p>
+            <p className="mt-1 text-xs text-garage-200">{party.participantIds.length} joined, {party.invitedUserIds.length} invited</p>
+            <button className="btn-primary mt-3" onClick={onJoin}>
+              <PhoneCall size={16} />
+              Join party
+            </button>
+          </div>
+        ) : null}
+        <div className="mt-5 space-y-2">
+          {users.map((user) => (
+            <label key={user.id} className="user-row cursor-pointer">
+              <input
+                type="checkbox"
+                checked={selected.includes(user.id)}
+                onChange={(event) =>
+                  setSelected((previous) =>
+                    event.target.checked ? [...previous, user.id] : previous.filter((id) => id !== user.id)
+                  )
+                }
+              />
+              <UserAvatar user={user} />
+              <span className="text-sm">{user.displayName || user.username}</span>
+            </label>
+          ))}
+        </div>
+        <button className="btn-primary mt-5 w-full justify-center" disabled={selected.length === 0} onClick={() => onCreate(selected)}>
+          <Plus size={16} />
+          Create party
+        </button>
+      </section>
+    </div>
+  );
+}
+
+function SettingsPanel({
+  apiUrl,
+  wsUrl,
+  socketState,
+  onClose,
+  onLogout
+}: {
+  apiUrl: string;
+  wsUrl: string;
+  socketState: string;
+  onClose: () => void;
+  onLogout: () => void;
+}) {
+  return (
+    <div className="modal-backdrop">
+      <section className="modal-panel">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Settings</h2>
+          <button className="icon-ghost" onClick={onClose}>
+            <ChevronRight size={20} />
+          </button>
+        </div>
+        <dl className="mt-5 space-y-3 text-sm">
+          <div>
+            <dt className="text-garage-400">API</dt>
+            <dd className="break-all text-garage-100">{apiUrl}</dd>
+          </div>
+          <div>
+            <dt className="text-garage-400">WebSocket</dt>
+            <dd className="break-all text-garage-100">{wsUrl}</dd>
+          </div>
+          <div>
+            <dt className="text-garage-400">Realtime</dt>
+            <dd className="text-garage-100">{socketState}</dd>
+          </div>
+        </dl>
+        <button className="btn-secondary mt-6 w-full justify-center" onClick={onLogout}>
+          <LogOut size={16} />
+          Logout
+        </button>
+      </section>
+    </div>
+  );
+}
+
+function VoiceStatus({ roomName, muted, deafened, onLeave }: { roomName: string | null; muted: boolean; deafened: boolean; onLeave: () => void }) {
+  if (!roomName) return null;
+
+  return (
+    <div className="rounded border border-signal-green/30 bg-signal-green/10 p-2 text-sm">
+      <div className="flex items-center gap-2 text-signal-green">
+        <Radio size={15} />
+        <span className="min-w-0 flex-1 truncate">{roomName}</span>
+        <button className="text-garage-100" onClick={onLeave} title="Leave voice">
+          <PhoneOff size={15} />
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-garage-200">{muted ? "Muted" : "Mic live"} · {deafened ? "Deafened" : "Audio live"}</p>
+    </div>
+  );
+}
+
+function PanelTitle({ icon, label, className = "" }: { icon: React.ReactNode; label: string; className?: string }) {
+  return (
+    <h3 className={`flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-garage-300 ${className}`}>
+      {icon}
+      {label}
+    </h3>
+  );
+}
+
+function IconButton({ title, active, children, onClick }: { title: string; active?: boolean; children: React.ReactNode; onClick: () => void }) {
+  return (
+    <button className={active ? "icon-ghost active" : "icon-ghost"} title={title} onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
+function UserAvatar({ user, size = "sm" }: { user: Pick<PublicUser, "username" | "displayName" | "avatarUrl" | "status">; size?: "sm" | "lg" }) {
+  const label = (user.displayName || user.username || "?").slice(0, 1).toUpperCase();
+  return (
+    <span className={size === "lg" ? "avatar avatar-lg" : "avatar"}>
+      {user.avatarUrl ? <img src={user.avatarUrl} alt="" /> : label}
+      <span className={user.status === "offline" ? "avatar-presence offline" : "avatar-presence"} />
+    </span>
+  );
+}
+
+function appendMessage(messages: ChatMessage[], message: ChatMessage) {
+  if (messages.some((existing) => existing.id === message.id)) return messages;
+  return [...messages, message];
+}
+
+function upsertThread(threads: DmThreadSummary[], thread: DmThreadSummary) {
+  const without = threads.filter((existing) => existing.id !== thread.id);
+  return [thread, ...without];
+}
+
+async function refreshDms(token: string, setDmThreads: (value: React.SetStateAction<DmThreadSummary[]>) => void) {
+  const data = await apiRequest<{ threads: DmThreadSummary[] }>("/dms", { token });
+  setDmThreads(data.threads);
+}
+
+function dmTitle(thread: DmThreadSummary | undefined, currentUserId: string) {
+  const other = thread?.participants.find((participant) => participant.id !== currentUserId);
+  return other?.displayName || other?.username || "Direct Message";
+}
+
+function formatTime(value: string) {
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit"
+  }).format(new Date(value));
+}

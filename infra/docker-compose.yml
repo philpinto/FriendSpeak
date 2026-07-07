@@ -55,8 +55,6 @@ services:
       SERVER_PORT: ${SERVER_PORT:-4000}
     ports:
       - "4000:4000"
-    profiles:
-      - full
 
   caddy:
     image: caddy:2-alpine

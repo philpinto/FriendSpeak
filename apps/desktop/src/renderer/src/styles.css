@@ -14,3 +14,136 @@ body {
   min-width: 320px;
   min-height: 100vh;
 }
+
+* {
+  box-sizing: border-box;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex h-10 items-center gap-2 rounded bg-signal-blue px-4 text-sm font-semibold text-garage-950 transition hover:bg-[#82b7ff] focus:outline-none focus:ring-2 focus:ring-signal-blue/40;
+  }
+
+  .btn-secondary {
+    @apply inline-flex h-9 items-center gap-2 rounded border border-white/10 bg-garage-850 px-3 text-sm font-medium text-garage-100 transition hover:border-white/20 hover:bg-garage-800 focus:outline-none focus:ring-2 focus:ring-signal-blue/30;
+  }
+
+  .icon-primary {
+    @apply grid h-10 w-10 shrink-0 place-items-center rounded bg-signal-blue text-garage-950 transition hover:bg-[#82b7ff] focus:outline-none focus:ring-2 focus:ring-signal-blue/40;
+  }
+
+  .icon-ghost {
+    @apply grid h-8 w-8 shrink-0 place-items-center rounded text-garage-300 transition hover:bg-white/[0.08] hover:text-garage-50 focus:outline-none focus:ring-2 focus:ring-signal-blue/30;
+  }
+
+  .icon-ghost.active {
+    @apply bg-signal-blue/15 text-signal-blue;
+  }
+
+  .segmented {
+    @apply h-9 rounded text-sm font-medium text-garage-300 transition hover:text-garage-50;
+  }
+
+  .segmented-active {
+    @apply h-9 rounded bg-garage-700 text-sm font-semibold text-garage-50 shadow-sm;
+  }
+
+  .field-label {
+    @apply mb-4 block text-sm font-medium text-garage-200;
+  }
+
+  .field-input {
+    @apply mt-2 h-11 w-full rounded border border-white/10 bg-garage-850 px-3 text-sm text-garage-50 outline-none transition placeholder:text-garage-400 focus:border-signal-blue/60 focus:ring-2 focus:ring-signal-blue/20;
+  }
+
+  .nav-row {
+    @apply flex h-9 w-full items-center gap-2 rounded px-2 text-left text-sm font-medium text-garage-300 transition hover:bg-white/[0.06] hover:text-garage-50;
+  }
+
+  .nav-row-active {
+    @apply bg-signal-blue/[0.12] text-garage-50;
+  }
+
+  .message-row {
+    @apply flex gap-3 rounded-md px-2 py-1.5 transition hover:bg-white/[0.03];
+  }
+
+  .user-row {
+    @apply flex min-h-10 w-full items-center gap-2 rounded px-2 py-1 text-garage-100 transition hover:bg-white/[0.06] disabled:hover:bg-transparent;
+  }
+
+  .status-dot {
+    @apply h-2.5 w-2.5 rounded-full bg-signal-green shadow-[0_0_0_3px_rgba(69,212,131,0.12)];
+  }
+
+  .status-dot.offline {
+    @apply bg-garage-500 shadow-none;
+  }
+
+  .avatar {
+    @apply relative grid h-9 w-9 shrink-0 place-items-center overflow-visible rounded bg-garage-700 text-sm font-semibold text-garage-100;
+  }
+
+  .avatar-lg {
+    @apply h-16 w-16 text-xl;
+  }
+
+  .avatar img {
+    @apply h-full w-full rounded object-cover;
+  }
+
+  .avatar-presence {
+    @apply absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-garage-900 bg-signal-green;
+  }
+
+  .avatar-presence.offline {
+    @apply bg-garage-500;
+  }
+
+  .modal-backdrop {
+    @apply fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-5 backdrop-blur-sm;
+  }
+
+  .modal-panel {
+    @apply w-full max-w-md rounded-lg border border-white/10 bg-garage-900 p-5 shadow-2xl shadow-black/40;
+  }
+
+  .media-button {
+    @apply inline-flex h-10 items-center justify-center gap-1.5 rounded border border-white/10 bg-garage-850 px-2 text-xs font-semibold text-garage-200 transition hover:bg-garage-800;
+  }
+
+  .media-button.active {
+    @apply border-signal-blue/40 bg-signal-blue/15 text-signal-blue;
+  }
+
+  .media-button.danger {
+    @apply border-signal-red/25 bg-signal-red/10 text-signal-red;
+  }
+
+  .video-tile {
+    @apply relative grid aspect-video place-items-center overflow-hidden rounded border border-white/[0.08] bg-garage-850 text-garage-200;
+  }
+
+  .video-tile.speaking {
+    @apply border-signal-green/60 shadow-[0_0_0_2px_rgba(69,212,131,0.16)];
+  }
+
+  .video-tile video {
+    @apply h-full w-full object-cover;
+  }
+
+  .video-label {
+    @apply absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] truncate rounded bg-black/45 px-1.5 py-0.5 text-[11px] font-medium text-white;
+  }
+}

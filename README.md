@@ -56,6 +56,7 @@ SEED_ADMIN_PASSWORD=password
 
 ```bash
 pnpm install
+cp .env.example .env
 pnpm docker:up
 pnpm db:migrate
 pnpm db:seed
@@ -75,6 +76,8 @@ pnpm db:seed
 pnpm build
 pnpm test
 ```
+
+`pnpm docker:up` starts Postgres, Redis, LiveKit, and the backend container. During normal development, `pnpm dev` also starts the local Fastify server and Electron desktop app so code changes reload quickly.
 
 ## Seeded Accounts
 
@@ -98,5 +101,59 @@ The seed script creates one default server, text/voice channels, an admin user, 
 
 ## Deployment Overview
 
-The MVP is intended to run on a Linux server with Docker Compose. Production deployment should use strong secrets, a TLS reverse proxy, and a public hostname for the API and LiveKit WebSocket endpoints. Exact commands are maintained below as the implementation evolves.
+The MVP is intended to run on a Linux server with Docker Compose. Production deployment should use strong secrets, a TLS reverse proxy, and public hostnames for the API and LiveKit WebSocket endpoints.
 
+Use these commands on the Linux server:
+
+```bash
+git clone git@github.com:philpinto/FriendSpeak.git
+cd FriendSpeak
+cp .env.example .env
+nano .env
+pnpm install
+docker compose --env-file .env -f infra/docker-compose.yml up -d --build postgres redis livekit server
+docker compose --env-file .env -f infra/docker-compose.yml run --rm server pnpm db:deploy
+docker compose --env-file .env -f infra/docker-compose.yml run --rm server pnpm db:seed
+```
+
+For a TLS reverse proxy with the included Caddy service:
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml --profile proxy up -d --build
+```
+
+Before exposing the app outside your LAN, edit `.env`:
+
+```env
+JWT_SECRET=<long-random-secret>
+LIVEKIT_API_KEY=<long-random-key>
+LIVEKIT_API_SECRET=<long-random-secret>
+LIVEKIT_URL=wss://<your-domain-or-ip>
+VITE_API_URL=https://<your-domain-or-ip>
+VITE_WS_URL=wss://<your-domain-or-ip>
+VITE_LIVEKIT_URL=wss://<your-domain-or-ip>
+SEED_ADMIN_USERNAME=<admin-name>
+SEED_ADMIN_PASSWORD=<strong-password>
+```
+
+Then build desktop installers from a development machine:
+
+```bash
+pnpm --filter @garagenet/desktop package:mac
+pnpm --filter @garagenet/desktop package:win
+```
+
+## Current MVP Status
+
+Implemented:
+
+- Fastify API with local username/password auth, JWT cookie/bearer sessions, protected routes, and logout.
+- Prisma/PostgreSQL schema, initial migration, and seed script for the default GarageNet server, channels, admin, and test users.
+- Socket.IO realtime messaging, typing, presence, party invitations, and voice/party state events.
+- LiveKit token endpoint with room access validation for voice channels, parties, and DM calls.
+- Electron + React desktop client with login/register, persistent token storage, channel list, text messages, DMs, presence, voice channel join/leave, mute/deafen, party modal, camera toggle, and screen share toggle.
+- Tests for password auth, message validation, LiveKit token generation, and API health.
+
+Known local verification note:
+
+- Docker-based smoke testing requires the Docker daemon. If Docker is not running, `pnpm docker:up` will fail before Postgres/Redis/LiveKit can start.
