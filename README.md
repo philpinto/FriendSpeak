@@ -155,6 +155,14 @@ pnpm --filter @camp/desktop package:mac
 pnpm --filter @camp/desktop package:win
 ```
 
+For LAN test builds, pass the server URLs when packaging so the desktop app connects to the Linux host instead of localhost:
+
+```bash
+VITE_API_URL=http://192.168.1.169:4000 VITE_WS_URL=ws://192.168.1.169:4000 pnpm --filter @camp/desktop package:mac
+```
+
+On macOS, Screen Recording permission is tied to the signed app bundle. If Camp is not listed in System Settings after clicking Share from the development Electron window, open the packaged `Camp.app`, click Share once, enable Camp under Privacy & Security > Screen & System Audio Recording, then restart Camp.
+
 ## Current MVP Status
 
 Implemented:

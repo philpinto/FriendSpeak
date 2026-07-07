@@ -117,6 +117,7 @@ export default function App() {
   const [shareSources, setShareSources] = useState<DesktopSourcePreview[]>([]);
   const [sharePickerOpen, setSharePickerOpen] = useState(false);
   const [shareLoading, setShareLoading] = useState(false);
+  const [sharePermissionBlocked, setSharePermissionBlocked] = useState(false);
 
   const textChannels = useMemo(() => channels.filter((channel) => channel.type === "text"), [channels]);
   const voiceChannels = useMemo(() => channels.filter((channel) => channel.type === "voice"), [channels]);
@@ -437,8 +438,21 @@ export default function App() {
 
     setShareLoading(true);
     setError(null);
+    setSharePermissionBlocked(false);
     try {
+      const permission = await window.garageNetDesktop.getScreenPermissionStatus();
+      if (permission === "denied" || permission === "restricted") {
+        setSharePermissionBlocked(true);
+        await window.garageNetDesktop.openScreenPermissionSettings();
+        return;
+      }
+
       const sources = await window.garageNetDesktop.getDesktopSources();
+      if (sources.length === 0) {
+        setSharePermissionBlocked(true);
+        return;
+      }
+
       setShareSources(sources);
       setSharePickerOpen(true);
     } catch (cause) {
@@ -458,8 +472,18 @@ export default function App() {
       await activeRoom.localParticipant.setScreenShareEnabled(true, screenShareOptions(source));
       setScreenShareOn(true);
       setSharePickerOpen(false);
+      setSharePermissionBlocked(false);
       setMediaParticipants(collectParticipants(activeRoom));
     } catch (cause) {
+      if (window.garageNetDesktop) {
+        const permission = await window.garageNetDesktop.getScreenPermissionStatus();
+        if (permission === "denied" || permission === "restricted") {
+          setSharePermissionBlocked(true);
+          await window.garageNetDesktop.openScreenPermissionSettings();
+          return;
+        }
+      }
+
       setError(cause instanceof Error ? cause.message : "Unable to start screen share");
     }
   }
@@ -614,6 +638,12 @@ export default function App() {
           sources={shareSources}
           onClose={() => setSharePickerOpen(false)}
           onSelect={(source) => void startScreenShare(source)}
+        />
+      ) : null}
+      {sharePermissionBlocked ? (
+        <ScreenPermissionPanel
+          onClose={() => setSharePermissionBlocked(false)}
+          onOpenSettings={() => void window.garageNetDesktop?.openScreenPermissionSettings()}
         />
       ) : null}
 
@@ -1108,6 +1138,39 @@ function ShareSourcePanel({
               </div>
             </section>
           ) : null}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ScreenPermissionPanel({ onClose, onOpenSettings }: { onClose: () => void; onOpenSettings: () => void }) {
+  return (
+    <div className="modal-backdrop">
+      <section className="share-panel">
+        <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] p-5">
+          <div>
+            <h2 className="text-xl font-semibold">Screen Recording</h2>
+            <p className="mt-1 text-sm text-garage-300">Camp needs macOS Screen Recording permission before sharing your display.</p>
+          </div>
+          <button className="settings-close" title="Close permission help" aria-label="Close permission help" onClick={onClose}>
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="space-y-4 p-5">
+          <p className="rounded border border-white/[0.08] bg-garage-850 p-4 text-sm text-garage-200">
+            If Camp is not listed, open the packaged Camp app once, click Share again, then return here after enabling it.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button className="btn-muted" onClick={onClose}>
+              Close
+            </button>
+            <button className="btn-primary" onClick={onOpenSettings}>
+              <Settings size={16} />
+              Open Settings
+            </button>
+          </div>
         </div>
       </section>
     </div>

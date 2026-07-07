@@ -1,5 +1,7 @@
-import { app, BrowserWindow, desktopCapturer, ipcMain, session, shell } from "electron";
+import { app, BrowserWindow, desktopCapturer, ipcMain, session, shell, systemPreferences } from "electron";
 import { join } from "node:path";
+
+app.setName("Camp");
 
 const isDev = !app.isPackaged;
 let selectedDesktopSourceId: string | null = null;
@@ -49,6 +51,22 @@ app.whenReady().then(() => {
       type: source.id.startsWith("screen:") ? "display" : "window",
       thumbnail: source.thumbnail.toDataURL()
     }));
+  });
+
+  ipcMain.handle("screen:permission-status", () => {
+    if (process.platform !== "darwin") {
+      return "granted";
+    }
+
+    return systemPreferences.getMediaAccessStatus("screen");
+  });
+
+  ipcMain.handle("screen:open-permission-settings", async () => {
+    if (process.platform === "darwin") {
+      await shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
+    }
+
+    return { ok: true };
   });
 
   ipcMain.handle("desktop:select-source", async (_event, sourceId: string) => {

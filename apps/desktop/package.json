@@ -47,7 +47,11 @@
       "out/**"
     ],
     "mac": {
-      "category": "public.app-category.social-networking"
+      "category": "public.app-category.social-networking",
+      "extendInfo": {
+        "NSScreenCaptureUsageDescription": "Camp needs screen recording permission to share your display or an app window.",
+        "NSAudioCaptureUsageDescription": "Camp needs audio capture permission for voice chat."
+      }
     },
     "win": {
       "target": "nsis"
