@@ -78,6 +78,9 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
       throw app.httpErrors.unauthorized("Invalid username or password");
     }
+    if (user.disabledAt) {
+      throw app.httpErrors.forbidden("This account is disabled");
+    }
 
     const accessToken = signAccessToken(app, user);
     setSessionCookie(reply, accessToken);

@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { prisma } from "../db/client.js";
 
 const cookieName = "access_token";
 const maxAgeSeconds = 60 * 60 * 24 * 7;
@@ -45,11 +46,22 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
 
   try {
     const payload = request.server.jwt.verify<AccessTokenPayload>(token);
+    const user = await prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: { id: true, username: true, disabledAt: true }
+    });
+    if (!user || user.disabledAt) {
+      throw request.server.httpErrors.forbidden("This account is disabled");
+    }
+
     request.authUser = {
-      id: payload.sub,
-      username: payload.username
+      id: user.id,
+      username: user.username
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === "This account is disabled") {
+      throw error;
+    }
     throw request.server.httpErrors.unauthorized("Invalid authentication token");
   }
 }

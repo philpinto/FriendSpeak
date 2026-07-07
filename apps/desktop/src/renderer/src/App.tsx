@@ -30,9 +30,11 @@ import { io, type Socket } from "socket.io-client";
 import { Track } from "livekit-client";
 import type { Room, ScreenShareCaptureOptions, TrackPublication } from "livekit-client";
 import type {
+  AdminUserSummary,
   ChannelSummary,
   ChatMessage,
   DmThreadSummary,
+  InviteCodeSummary,
   PartySummary,
   PresenceState,
   PublicUser
@@ -150,7 +152,7 @@ function videoElementDetails(element: HTMLVideoElement) {
   };
 }
 
-type PermissionTab = "devices" | "permissions" | "connection" | "account";
+type PermissionTab = "devices" | "permissions" | "connection" | "account" | "admin";
 type PermissionKind = "camera" | "microphone" | "screen";
 
 export default function App() {
@@ -1847,6 +1849,12 @@ function SettingsPanel({
               <Settings size={17} />
               Account
             </button>
+            {currentUser.admin ? (
+              <button className={activeTab === "admin" ? "settings-tab settings-tab-active" : "settings-tab"} onClick={() => setActiveTab("admin")}>
+                <Users size={17} />
+                Admin
+              </button>
+            ) : null}
           </nav>
 
           <div className="settings-content">
@@ -2122,7 +2130,264 @@ function SettingsPanel({
                 </section>
               </div>
             ) : null}
+
+            {activeTab === "admin" && currentUser.admin ? <AdminSettingsPanel token={token} currentUserId={currentUser.id} /> : null}
           </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function AdminSettingsPanel({ token, currentUserId }: { token: string; currentUserId: string }) {
+  const [users, setUsers] = useState<AdminUserSummary[]>([]);
+  const [inviteCodes, setInviteCodes] = useState<InviteCodeSummary[]>([]);
+  const [busy, setBusy] = useState<string | null>("load");
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [temporaryPassword, setTemporaryPassword] = useState<string | null>(null);
+  const [inviteCode, setInviteCode] = useState("");
+  const [inviteMaxUses, setInviteMaxUses] = useState("1");
+  const [inviteExpiresAt, setInviteExpiresAt] = useState("");
+
+  const loadAdminData = useCallback(async () => {
+    setBusy("load");
+    setError(null);
+    try {
+      const [userResponse, inviteResponse] = await Promise.all([
+        apiRequest<{ users: AdminUserSummary[] }>("/admin/users", { token }),
+        apiRequest<{ inviteCodes: InviteCodeSummary[] }>("/admin/invite-codes", { token })
+      ]);
+      setUsers(userResponse.users);
+      setInviteCodes(inviteResponse.inviteCodes);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to load admin data");
+    } finally {
+      setBusy(null);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    void loadAdminData();
+  }, [loadAdminData]);
+
+  function replaceUser(user: AdminUserSummary) {
+    setUsers((previous) => previous.map((item) => (item.id === user.id ? user : item)));
+  }
+
+  function replaceInvite(inviteCodeSummary: InviteCodeSummary) {
+    setInviteCodes((previous) => previous.map((item) => (item.id === inviteCodeSummary.id ? inviteCodeSummary : item)));
+  }
+
+  async function runUserAction(userId: string, action: "disable" | "enable" | "reset-password") {
+    setBusy(`${action}:${userId}`);
+    setError(null);
+    setMessage(null);
+    setTemporaryPassword(null);
+    try {
+      const response = await apiRequest<{ user: AdminUserSummary; temporaryPassword?: string }>(`/admin/users/${userId}/${action}`, {
+        method: "POST",
+        token
+      });
+      replaceUser(response.user);
+      if (response.temporaryPassword) {
+        setTemporaryPassword(response.temporaryPassword);
+        setMessage("Temporary password generated");
+      } else {
+        setMessage(action === "disable" ? "User disabled" : "User enabled");
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Admin action failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function createInvite(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy("create-invite");
+    setError(null);
+    setMessage(null);
+    try {
+      const response = await apiRequest<{ inviteCode: InviteCodeSummary }>("/admin/invite-codes", {
+        method: "POST",
+        token,
+        body: jsonBody({
+          code: inviteCode || undefined,
+          maxUses: Number(inviteMaxUses) || 1,
+          expiresAt: inviteExpiresAt ? new Date(inviteExpiresAt).toISOString() : null
+        })
+      });
+      setInviteCodes((previous) => [response.inviteCode, ...previous]);
+      setInviteCode("");
+      setInviteMaxUses("1");
+      setInviteExpiresAt("");
+      setMessage(`Invite ${response.inviteCode.code} created`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to create invite code");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function revokeInvite(inviteId: string) {
+    setBusy(`revoke:${inviteId}`);
+    setError(null);
+    setMessage(null);
+    try {
+      const response = await apiRequest<{ inviteCode: InviteCodeSummary }>(`/admin/invite-codes/${inviteId}/revoke`, {
+        method: "POST",
+        token
+      });
+      replaceInvite(response.inviteCode);
+      setMessage("Invite revoked");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to revoke invite code");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function copyTemporaryPassword() {
+    if (!temporaryPassword) return;
+    await navigator.clipboard?.writeText(temporaryPassword).catch(() => undefined);
+    setMessage("Temporary password copied");
+  }
+
+  const activeInvites = inviteCodes.filter((invite) => !invite.revokedAt && (!invite.expiresAt || new Date(invite.expiresAt) > new Date()) && invite.uses < invite.maxUses);
+  const onlineCount = users.filter((user) => user.status === "online").length;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-semibold">Admin</h3>
+          <p className="text-sm text-garage-300">
+            {users.length} users, {onlineCount} online, {activeInvites.length} active invites
+          </p>
+        </div>
+        <button className="btn-secondary" disabled={busy === "load"} onClick={() => void loadAdminData()}>
+          <RefreshCw size={16} />
+          Refresh
+        </button>
+      </div>
+
+      {error ? <p className="rounded bg-signal-red/10 px-3 py-2 text-sm text-signal-red">{error}</p> : null}
+      {message ? <p className="rounded bg-signal-green/10 px-3 py-2 text-sm text-signal-green">{message}</p> : null}
+
+      {temporaryPassword ? (
+        <section className="settings-card">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-garage-100">Temporary password</p>
+              <p className="mt-1 break-all font-mono text-sm text-signal-blue">{temporaryPassword}</p>
+            </div>
+            <button className="btn-secondary" onClick={() => void copyTemporaryPassword()}>
+              Copy
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      <form className="settings-card" onSubmit={createInvite}>
+        <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-garage-100">
+          <UserPlus size={16} />
+          Create invite
+        </div>
+        <div className="grid gap-3 lg:grid-cols-[1fr_110px_190px_auto]">
+          <label className="field-label mb-0">
+            Code
+            <input className="field-input font-mono uppercase" value={inviteCode} onChange={(event) => setInviteCode(event.target.value.toUpperCase())} />
+          </label>
+          <label className="field-label mb-0">
+            Uses
+            <input className="field-input" min={1} max={100} type="number" value={inviteMaxUses} onChange={(event) => setInviteMaxUses(event.target.value)} />
+          </label>
+          <label className="field-label mb-0">
+            Expires
+            <input className="field-input" type="datetime-local" value={inviteExpiresAt} onChange={(event) => setInviteExpiresAt(event.target.value)} />
+          </label>
+          <button className="btn-primary self-end" disabled={busy === "create-invite"}>
+            Create
+          </button>
+        </div>
+      </form>
+
+      <section className="settings-card">
+        <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-garage-100">
+          <Users size={16} />
+          Users
+        </div>
+        <div className="space-y-2">
+          {users.map((user) => (
+            <div key={user.id} className="rounded border border-white/[0.06] bg-garage-900/70 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-garage-100">
+                    {user.displayName || user.username} <span className="font-mono text-xs text-garage-400">#{user.friendCode}</span>
+                  </p>
+                  <p className="mt-1 text-xs text-garage-400">
+                    @{user.username} · {user.admin ? "admin" : "member"} · {user.status}
+                  </p>
+                  <p className="mt-1 text-xs text-garage-500">
+                    Joined {formatDateTime(user.createdAt)} · Last seen {user.lastSeenAt ? formatDateTime(user.lastSeenAt) : "unknown"}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {user.disabledAt ? (
+                    <button className="btn-secondary" disabled={busy === `enable:${user.id}`} onClick={() => void runUserAction(user.id, "enable")}>
+                      Enable
+                    </button>
+                  ) : (
+                    <button
+                      className="btn-secondary"
+                      disabled={user.id === currentUserId || busy === `disable:${user.id}`}
+                      onClick={() => void runUserAction(user.id, "disable")}
+                    >
+                      Disable
+                    </button>
+                  )}
+                  <button className="btn-secondary" disabled={busy === `reset-password:${user.id}`} onClick={() => void runUserAction(user.id, "reset-password")}>
+                    Reset password
+                  </button>
+                </div>
+              </div>
+              {user.disabledAt ? <p className="mt-2 text-xs text-signal-red">Disabled {formatDateTime(user.disabledAt)}</p> : null}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="settings-card">
+        <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-garage-100">
+          <ShieldCheck size={16} />
+          Invites
+        </div>
+        <div className="space-y-2">
+          {inviteCodes.length === 0 ? <p className="text-sm text-garage-400">No invite codes yet.</p> : null}
+          {inviteCodes.map((invite) => {
+            const exhausted = invite.uses >= invite.maxUses;
+            const expired = Boolean(invite.expiresAt && new Date(invite.expiresAt) <= new Date());
+            const inactive = Boolean(invite.revokedAt || exhausted || expired);
+            return (
+              <div key={invite.id} className="rounded border border-white/[0.06] bg-garage-900/70 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-mono text-sm font-semibold text-garage-100">{invite.code}</p>
+                    <p className="mt-1 text-xs text-garage-400">
+                      {invite.uses}/{invite.maxUses} used · {invite.expiresAt ? `expires ${formatDateTime(invite.expiresAt)}` : "no expiration"}
+                    </p>
+                    <p className={`mt-1 text-xs ${inactive ? "text-garage-400" : "text-signal-green"}`}>
+                      {invite.revokedAt ? "revoked" : expired ? "expired" : exhausted ? "exhausted" : "active"}
+                    </p>
+                  </div>
+                  <button className="btn-secondary" disabled={Boolean(invite.revokedAt) || busy === `revoke:${invite.id}`} onClick={() => void revokeInvite(invite.id)}>
+                    Revoke
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
     </div>
@@ -2232,6 +2497,15 @@ function dmTitle(thread: DmThreadSummary | undefined, currentUserId: string) {
 
 function formatTime(value: string) {
   return new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit"
+  }).format(new Date(value));
+}
+
+function formatDateTime(value: string) {
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
     hour: "numeric",
     minute: "2-digit"
   }).format(new Date(value));

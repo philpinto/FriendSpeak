@@ -143,6 +143,10 @@ curl -X POST http://localhost:4000/admin/invite-codes/<invite-code-id>/revoke \
 - Create an invite code as an admin.
 - Register a new user with the invite code and confirm the session persists after restart.
 - Confirm registration fails with missing, invalid, expired, and exhausted invite codes.
+- Open Settings as an admin and confirm the Admin tab is visible.
+- Create and revoke invite codes from Settings > Admin.
+- Disable, enable, and reset a test user's password from Settings > Admin.
+- Confirm non-admin users do not see the Admin tab.
 - Open Account settings and confirm the immutable friend code is visible.
 - Update account/display names and profile picture, then confirm the sidebar and roster update.
 - Change the password, log out, and confirm the new password signs in.
@@ -319,6 +323,7 @@ Implemented:
 - Electron + React desktop client with login/register, persistent token storage, channel list, text messages, DMs, presence, voice channel join/leave, mute/deafen, party modal, account settings, profile pictures, device settings, camera preview, mic level meter, camera toggle, and 1080p display/window screen share.
 - Immutable friend codes for account identity, with profile updates and password changes from desktop settings.
 - Invite-only registration with admin-created single-use or limited-use invite codes.
+- Settings admin tab for viewing users, online state, created/last-seen times, invite codes, user enable/disable, and temporary password reset.
 - Tests for password auth, friend code formatting, message validation, LiveKit token generation, and API health.
 
 Known local verification note:

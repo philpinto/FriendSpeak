@@ -71,3 +71,18 @@ export interface InviteCodeSummary {
     user: PublicUser;
   }>;
 }
+
+export interface AdminUserSummary {
+  id: string;
+  username: string;
+  friendCode: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  admin: boolean;
+  disabledAt: string | null;
+  lastSeenAt: string | null;
+  createdAt: string;
+  status: UserStatus;
+  inVoice: boolean;
+  inParty: boolean;
+}

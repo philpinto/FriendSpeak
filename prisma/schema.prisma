@@ -8,15 +8,17 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  username     String   @unique
-  friendCode   Int      @unique @default(autoincrement())
-  admin        Boolean  @default(false)
+  id           String    @id @default(cuid())
+  username     String    @unique
+  friendCode   Int       @unique @default(autoincrement())
+  admin        Boolean   @default(false)
   displayName  String?
   passwordHash String
   avatarUrl    String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  disabledAt   DateTime?
+  lastSeenAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   memberships        ServerMember[]
   messages           Message[]
@@ -24,6 +26,9 @@ model User {
   refreshTokens      RefreshToken[]
   inviteCodesCreated InviteCode[]       @relation("InviteCodesCreated")
   inviteRedemptions  InviteRedemption[]
+
+  @@index([disabledAt])
+  @@index([lastSeenAt])
 }
 
 model RefreshToken {

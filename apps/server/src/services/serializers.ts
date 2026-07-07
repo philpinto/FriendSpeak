@@ -1,5 +1,5 @@
 import type { Channel, Message, User } from "@prisma/client";
-import type { ChannelSummary, ChatMessage, PublicUser } from "@camp/shared";
+import type { AdminUserSummary, ChannelSummary, ChatMessage, PublicUser } from "@camp/shared";
 import { formatFriendCode } from "./friend-code.js";
 
 export function toPublicUser(user: User, presence?: { status?: "online" | "offline" | "idle"; inVoice?: boolean; inParty?: boolean }): PublicUser {
@@ -10,6 +10,26 @@ export function toPublicUser(user: User, presence?: { status?: "online" | "offli
     admin: user.admin,
     displayName: user.displayName,
     avatarUrl: user.avatarUrl,
+    status: presence?.status ?? "offline",
+    inVoice: presence?.inVoice ?? false,
+    inParty: presence?.inParty ?? false
+  };
+}
+
+export function toAdminUserSummary(
+  user: User,
+  presence?: { status?: "online" | "offline" | "idle"; inVoice?: boolean; inParty?: boolean }
+): AdminUserSummary {
+  return {
+    id: user.id,
+    username: user.username,
+    friendCode: formatFriendCode(user.friendCode),
+    displayName: user.displayName,
+    avatarUrl: user.avatarUrl,
+    admin: user.admin,
+    disabledAt: user.disabledAt?.toISOString() ?? null,
+    lastSeenAt: user.lastSeenAt?.toISOString() ?? null,
+    createdAt: user.createdAt.toISOString(),
     status: presence?.status ?? "offline",
     inVoice: presence?.inVoice ?? false,
     inParty: presence?.inParty ?? false
