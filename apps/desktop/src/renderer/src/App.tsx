@@ -980,12 +980,15 @@ function VideoTile({ participant, deafened }: { participant: MediaParticipant; d
     const element = videoRef.current;
     if (!element || !trackSid) return;
     const publication = getPublications(participant.participant).find((item) => item.trackSid === trackSid);
-    publication?.videoTrack?.attach(element);
+    if (!publication?.videoTrack) return;
+
+    publication.videoTrack.attach(element);
+    void element.play().catch(() => undefined);
 
     return () => {
-      publication?.videoTrack?.detach(element);
+      publication.videoTrack?.detach(element);
     };
-  }, [participant.participant, trackSid]);
+  }, [participant, trackSid]);
 
   useEffect(() => {
     const element = audioRef.current;
@@ -1226,6 +1229,7 @@ function SettingsPanel({
   const [selectedCameraId, setSelectedCameraId] = useState(() => localStorage.getItem(cameraDeviceStorageKey) ?? "");
   const [selectedSpeakerId, setSelectedSpeakerId] = useState(() => localStorage.getItem(speakerDeviceStorageKey) ?? "");
   const [previewEnabled, setPreviewEnabled] = useState(false);
+  const [cameraPreviewActive, setCameraPreviewActive] = useState(false);
   const [deviceError, setDeviceError] = useState<string | null>(null);
   const [micLevel, setMicLevel] = useState(0);
   const [accountName, setAccountName] = useState(currentUser.username);
@@ -1298,6 +1302,7 @@ function SettingsPanel({
   useEffect(() => {
     if (!previewEnabled) {
       if (videoRef.current) videoRef.current.srcObject = null;
+      setCameraPreviewActive(false);
       setMicLevel(0);
       return;
     }
@@ -1321,6 +1326,7 @@ function SettingsPanel({
 
         previewStream = stream;
         setDeviceError(null);
+        setCameraPreviewActive(stream.getVideoTracks().some((track) => track.readyState === "live"));
 
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -1353,6 +1359,7 @@ function SettingsPanel({
         }
       } catch (error) {
         setPreviewEnabled(false);
+        setCameraPreviewActive(false);
         setDeviceError(error instanceof Error ? error.message : "Unable to start camera or microphone preview.");
       }
     }
@@ -1365,6 +1372,7 @@ function SettingsPanel({
       previewStream?.getTracks().forEach((track) => track.stop());
       void audioContext?.close();
       if (videoRef.current) videoRef.current.srcObject = null;
+      setCameraPreviewActive(false);
       setMicLevel(0);
     };
   }, [loadDevices, previewEnabled, selectedCameraId, selectedMicId]);
@@ -1538,8 +1546,9 @@ function SettingsPanel({
                       Camera
                     </div>
                     <div className="camera-preview">
-                      <video ref={videoRef} muted playsInline />
+                      <video ref={videoRef} autoPlay muted playsInline />
                       {!previewEnabled ? <span>Preview off</span> : null}
+                      {previewEnabled && !cameraPreviewActive ? <span>Starting camera</span> : null}
                     </div>
                     <select className="field-input" value={selectedCameraId} onChange={(event) => setSelectedCameraId(event.target.value)}>
                       <option value="">System default</option>

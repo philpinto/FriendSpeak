@@ -75,11 +75,16 @@ app.whenReady().then(() => {
   });
 
   session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    if (!selectedDesktopSourceId) {
+      callback({});
+      return;
+    }
+
     const sources = await desktopCapturer.getSources({
       types: ["screen", "window"],
       thumbnailSize: { width: 0, height: 0 }
     });
-    const selected = sources.find((source) => source.id === selectedDesktopSourceId) ?? sources.find((source) => source.id.startsWith("screen:"));
+    const selected = sources.find((source) => source.id === selectedDesktopSourceId);
     selectedDesktopSourceId = null;
 
     if (!selected) {
@@ -88,7 +93,7 @@ app.whenReady().then(() => {
     }
 
     callback({ video: selected });
-  });
+  }, { useSystemPicker: false });
 
   createMainWindow();
 
