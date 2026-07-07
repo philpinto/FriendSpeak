@@ -2,6 +2,7 @@ import { app, BrowserWindow, desktopCapturer, ipcMain, session, shell } from "el
 import { join } from "node:path";
 
 const isDev = !app.isPackaged;
+let selectedDesktopSourceId: string | null = null;
 
 function createMainWindow() {
   const win = new BrowserWindow({
@@ -45,8 +46,30 @@ app.whenReady().then(() => {
     return sources.map((source) => ({
       id: source.id,
       name: source.name,
+      type: source.id.startsWith("screen:") ? "display" : "window",
       thumbnail: source.thumbnail.toDataURL()
     }));
+  });
+
+  ipcMain.handle("desktop:select-source", async (_event, sourceId: string) => {
+    selectedDesktopSourceId = sourceId;
+    return { ok: true };
+  });
+
+  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    const sources = await desktopCapturer.getSources({
+      types: ["screen", "window"],
+      thumbnailSize: { width: 0, height: 0 }
+    });
+    const selected = sources.find((source) => source.id === selectedDesktopSourceId) ?? sources.find((source) => source.id.startsWith("screen:"));
+    selectedDesktopSourceId = null;
+
+    if (!selected) {
+      callback({});
+      return;
+    }
+
+    callback({ video: selected });
   });
 
   createMainWindow();

@@ -22,7 +22,14 @@ export const loginSchema = z.object({
 
 export const updateProfileSchema = z.object({
   username: usernameSchema,
-  displayName: z.string().trim().min(1, "Display name is required").max(64)
+  displayName: z.string().trim().min(1, "Display name is required").max(64),
+  avatarUrl: z
+    .string()
+    .trim()
+    .max(1_500_000, "Profile picture is too large")
+    .refine((value) => value === "" || value.startsWith("data:image/"), "Profile picture must be an image")
+    .optional()
+    .nullable()
 });
 
 export const changePasswordSchema = z.object({

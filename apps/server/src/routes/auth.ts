@@ -71,7 +71,8 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         where: { id: authUser.id },
         data: {
           username: body.username,
-          displayName: body.displayName
+          displayName: body.displayName,
+          avatarUrl: body.avatarUrl === undefined ? undefined : body.avatarUrl || null
         }
       });
       const accessToken = signAccessToken(app, user);

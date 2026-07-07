@@ -93,7 +93,7 @@ The seed script creates one default server, text/voice channels, an admin user, 
 - Log in as the seeded admin user.
 - Register a new user and confirm the session persists after restart.
 - Open Account settings and confirm the immutable friend code is visible.
-- Update account/display names, then confirm the sidebar and roster update.
+- Update account/display names and profile picture, then confirm the sidebar and roster update.
 - Change the password, log out, and confirm the new password signs in.
 - Open `#general`, send a message, and confirm it appears immediately.
 - Open a second desktop client as another user and confirm realtime channel messages.
@@ -103,7 +103,7 @@ The seed script creates one default server, text/voice channels, an admin user, 
 - Open Settings, choose microphone/camera/speaker devices, and confirm the preview/mic level surface renders.
 - Create a party, invite another user, and join the party room.
 - Toggle camera and confirm local/remote video tiles render.
-- Start screen share and confirm the remote participant sees the shared track.
+- Start screen share, choose a display or app window, and confirm the remote participant sees the 1080p shared track.
 
 ## Deployment Overview
 
@@ -163,7 +163,7 @@ Implemented:
 - Prisma/PostgreSQL schema, initial migration, and seed script for the default Camp server, channels, admin, and test users.
 - Socket.IO realtime messaging, typing, presence, party invitations, and voice/party state events.
 - LiveKit token endpoint with room access validation for voice channels, parties, and DM calls.
-- Electron + React desktop client with login/register, persistent token storage, channel list, text messages, DMs, presence, voice channel join/leave, mute/deafen, party modal, account settings, device settings, camera preview, mic level meter, camera toggle, and screen share toggle.
+- Electron + React desktop client with login/register, persistent token storage, channel list, text messages, DMs, presence, voice channel join/leave, mute/deafen, party modal, account settings, profile pictures, device settings, camera preview, mic level meter, camera toggle, and 1080p display/window screen share.
 - Immutable friend codes for account identity, with profile updates and password changes from desktop settings.
 - Tests for password auth, friend code formatting, message validation, LiveKit token generation, and API health.
 

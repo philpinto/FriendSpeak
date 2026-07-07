@@ -26,7 +26,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { Track } from "livekit-client";
-import type { Room, TrackPublication } from "livekit-client";
+import type { Room, ScreenShareCaptureOptions, TrackPublication } from "livekit-client";
 import type {
   ChannelSummary,
   ChatMessage,
@@ -67,6 +67,7 @@ const micDeviceStorageKey = "camp.settings.micDeviceId";
 const cameraDeviceStorageKey = "camp.settings.cameraDeviceId";
 const speakerDeviceStorageKey = "camp.settings.speakerDeviceId";
 const speakerDeviceChangeEvent = "camp:speaker-device-change";
+const avatarMaxBytes = 900_000;
 
 function preferredDevice(key: string) {
   return localStorage.getItem(key) || undefined;
@@ -75,6 +76,17 @@ function preferredDevice(key: string) {
 function preferredCaptureOptions(key: string) {
   const deviceId = preferredDevice(key);
   return deviceId ? { deviceId: { exact: deviceId } } : undefined;
+}
+
+function screenShareOptions(source?: DesktopSourcePreview): ScreenShareCaptureOptions {
+  return {
+    audio: false,
+    video: source ? { displaySurface: source.type === "display" ? "monitor" : "window" } : true,
+    resolution: { width: 1920, height: 1080, frameRate: 30 },
+    selfBrowserSurface: "exclude",
+    surfaceSwitching: "include",
+    contentHint: "detail"
+  };
 }
 
 export default function App() {
@@ -102,6 +114,9 @@ export default function App() {
   const [cameraOn, setCameraOn] = useState(false);
   const [screenShareOn, setScreenShareOn] = useState(false);
   const socketRef = useRef<Socket | null>(null);
+  const [shareSources, setShareSources] = useState<DesktopSourcePreview[]>([]);
+  const [sharePickerOpen, setSharePickerOpen] = useState(false);
+  const [shareLoading, setShareLoading] = useState(false);
 
   const textChannels = useMemo(() => channels.filter((channel) => channel.type === "text"), [channels]);
   const voiceChannels = useMemo(() => channels.filter((channel) => channel.type === "voice"), [channels]);
@@ -408,10 +423,45 @@ export default function App() {
 
   async function toggleScreenShare() {
     if (!activeRoom) return;
-    const next = !screenShareOn;
-    await activeRoom.localParticipant.setScreenShareEnabled(next);
-    setScreenShareOn(next);
-    setMediaParticipants(collectParticipants(activeRoom));
+    if (screenShareOn) {
+      await activeRoom.localParticipant.setScreenShareEnabled(false);
+      setScreenShareOn(false);
+      setMediaParticipants(collectParticipants(activeRoom));
+      return;
+    }
+
+    if (!window.garageNetDesktop) {
+      await startScreenShare();
+      return;
+    }
+
+    setShareLoading(true);
+    setError(null);
+    try {
+      const sources = await window.garageNetDesktop.getDesktopSources();
+      setShareSources(sources);
+      setSharePickerOpen(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to load share sources");
+    } finally {
+      setShareLoading(false);
+    }
+  }
+
+  async function startScreenShare(source?: DesktopSourcePreview) {
+    if (!activeRoom) return;
+    setError(null);
+    try {
+      if (source && window.garageNetDesktop) {
+        await window.garageNetDesktop.selectDesktopSource(source.id);
+      }
+      await activeRoom.localParticipant.setScreenShareEnabled(true, screenShareOptions(source));
+      setScreenShareOn(true);
+      setSharePickerOpen(false);
+      setMediaParticipants(collectParticipants(activeRoom));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to start screen share");
+    }
   }
 
   if (!token || !currentUser) {
@@ -539,6 +589,7 @@ export default function App() {
               participants={mediaParticipants}
               cameraOn={cameraOn}
               screenShareOn={screenShareOn}
+              shareLoading={shareLoading}
               deafened={deafened}
               onCamera={() => void toggleCamera()}
               onScreenShare={() => void toggleScreenShare()}
@@ -555,6 +606,14 @@ export default function App() {
           onClose={() => setPartyPanelOpen(false)}
           onCreate={(ids) => void createParty(ids)}
           onJoin={() => void joinParty()}
+        />
+      ) : null}
+
+      {sharePickerOpen ? (
+        <ShareSourcePanel
+          sources={shareSources}
+          onClose={() => setSharePickerOpen(false)}
+          onSelect={(source) => void startScreenShare(source)}
         />
       ) : null}
 
@@ -829,6 +888,7 @@ function MediaPanel({
   participants,
   cameraOn,
   screenShareOn,
+  shareLoading,
   deafened,
   onCamera,
   onScreenShare,
@@ -838,6 +898,7 @@ function MediaPanel({
   participants: MediaParticipant[];
   cameraOn: boolean;
   screenShareOn: boolean;
+  shareLoading: boolean;
   deafened: boolean;
   onCamera: () => void;
   onScreenShare: () => void;
@@ -866,9 +927,9 @@ function MediaPanel({
           <Camera size={16} />
           Camera
         </button>
-        <button className={screenShareOn ? "media-button active" : "media-button"} onClick={onScreenShare}>
+        <button className={screenShareOn ? "media-button active" : "media-button"} disabled={shareLoading} onClick={onScreenShare}>
           <ScreenShare size={16} />
-          Share
+          {shareLoading ? "Loading" : "Share"}
         </button>
         <button className="media-button danger" onClick={onLeave}>
           <PhoneOff size={16} />
@@ -998,6 +1059,70 @@ function PartyPanel({
   );
 }
 
+function ShareSourcePanel({
+  sources,
+  onClose,
+  onSelect
+}: {
+  sources: DesktopSourcePreview[];
+  onClose: () => void;
+  onSelect: (source: DesktopSourcePreview) => void;
+}) {
+  const displays = sources.filter((source) => source.type === "display");
+  const windows = sources.filter((source) => source.type === "window");
+
+  return (
+    <div className="modal-backdrop">
+      <section className="share-panel">
+        <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] p-5">
+          <div>
+            <h2 className="text-xl font-semibold">Share Screen</h2>
+            <p className="mt-1 text-sm text-garage-300">Stream a display or app window in 1080p.</p>
+          </div>
+          <button className="settings-close" title="Close screen share" aria-label="Close screen share" onClick={onClose}>
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="max-h-[calc(100vh-10rem)] overflow-y-auto p-5">
+          {sources.length === 0 ? <p className="rounded border border-white/[0.08] bg-garage-850 p-4 text-sm text-garage-300">No shareable sources were found.</p> : null}
+
+          {displays.length > 0 ? (
+            <section>
+              <PanelTitle icon={<MonitorUp size={16} />} label="Displays" />
+              <div className="share-source-grid">
+                {displays.map((source) => (
+                  <ShareSourceButton key={source.id} source={source} onSelect={onSelect} />
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          {windows.length > 0 ? (
+            <section className="mt-6">
+              <PanelTitle icon={<ScreenShare size={16} />} label="App windows" />
+              <div className="share-source-grid">
+                {windows.map((source) => (
+                  <ShareSourceButton key={source.id} source={source} onSelect={onSelect} />
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ShareSourceButton({ source, onSelect }: { source: DesktopSourcePreview; onSelect: (source: DesktopSourcePreview) => void }) {
+  return (
+    <button className="share-source-button" onClick={() => onSelect(source)}>
+      <img src={source.thumbnail} alt="" />
+      <span className="truncate px-3 py-2 text-left text-sm font-medium text-garage-100">{source.name}</span>
+    </button>
+  );
+}
+
 function SettingsPanel({
   apiUrl,
   wsUrl,
@@ -1027,6 +1152,7 @@ function SettingsPanel({
   const [micLevel, setMicLevel] = useState(0);
   const [accountName, setAccountName] = useState(currentUser.username);
   const [displayName, setDisplayName] = useState(currentUser.displayName ?? currentUser.username);
+  const [avatarUrl, setAvatarUrl] = useState(currentUser.avatarUrl ?? "");
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileMessage, setProfileMessage] = useState<string | null>(null);
@@ -1080,7 +1206,8 @@ function SettingsPanel({
   useEffect(() => {
     setAccountName(currentUser.username);
     setDisplayName(currentUser.displayName ?? currentUser.username);
-  }, [currentUser.displayName, currentUser.username]);
+    setAvatarUrl(currentUser.avatarUrl ?? "");
+  }, [currentUser.avatarUrl, currentUser.displayName, currentUser.username]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1176,7 +1303,7 @@ function SettingsPanel({
       const result = await apiRequest<AuthResponse>("/me/profile", {
         method: "PATCH",
         token,
-        body: jsonBody({ username: accountName, displayName })
+        body: jsonBody({ username: accountName, displayName, avatarUrl })
       });
       onUserUpdated(result);
       setProfileMessage("Account updated");
@@ -1185,6 +1312,30 @@ function SettingsPanel({
     } finally {
       setProfileBusy(false);
     }
+  }
+
+  async function handleAvatarFile(file: File | null) {
+    setProfileError(null);
+    setProfileMessage(null);
+
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setProfileError("Profile picture must be an image");
+      return;
+    }
+    if (file.size > avatarMaxBytes) {
+      setProfileError("Profile picture must be smaller than 900 KB");
+      return;
+    }
+
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error("Unable to read profile picture"));
+      reader.readAsDataURL(file);
+    });
+
+    setAvatarUrl(dataUrl);
   }
 
   async function changePassword(event: React.FormEvent) {
@@ -1371,6 +1522,33 @@ function SettingsPanel({
                   <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-garage-100">
                     <UserPlus size={16} />
                     Profile
+                  </div>
+                  <div className="mb-5 flex flex-wrap items-center gap-4">
+                    <UserAvatar
+                      user={{
+                        username: accountName,
+                        displayName,
+                        avatarUrl: avatarUrl || null,
+                        status: currentUser.status
+                      }}
+                      size="lg"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <label className="btn-secondary cursor-pointer">
+                        Choose picture
+                        <input
+                          className="hidden"
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          onChange={(event) => void handleAvatarFile(event.target.files?.[0] ?? null)}
+                        />
+                      </label>
+                      {avatarUrl ? (
+                        <button className="btn-secondary" type="button" onClick={() => setAvatarUrl("")}>
+                          Remove
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                   <label className="field-label">
                     Account name
