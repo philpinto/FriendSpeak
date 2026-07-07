@@ -27,6 +27,12 @@ function mediaStatuses() {
   };
 }
 
+function mediaPermissionSettingsUrl(mediaType: "camera" | "microphone" | "screen") {
+  if (mediaType === "camera") return "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera";
+  if (mediaType === "microphone") return "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+  return "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+}
+
 function createMainWindow() {
   const win = new BrowserWindow({
     width: 1280,
@@ -106,6 +112,14 @@ app.whenReady().then(() => {
     return { ok: true };
   });
 
+  ipcMain.handle("media:open-permission-settings", async (_event, mediaType: "camera" | "microphone" | "screen") => {
+    if (process.platform === "darwin") {
+      await shell.openExternal(mediaPermissionSettingsUrl(mediaType));
+    }
+
+    return { ok: true };
+  });
+
   ipcMain.handle("screen:permission-status", () => {
     const status = mediaStatuses().screen;
     mediaLog("screen permission status", { status });
@@ -114,7 +128,7 @@ app.whenReady().then(() => {
 
   ipcMain.handle("screen:open-permission-settings", async () => {
     if (process.platform === "darwin") {
-      await shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
+      await shell.openExternal(mediaPermissionSettingsUrl("screen"));
     }
 
     return { ok: true };

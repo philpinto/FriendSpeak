@@ -21,6 +21,7 @@ interface Window {
     getMediaPermissionStatuses: () => Promise<MediaPermissionStatuses>;
     getScreenPermissionStatus: () => Promise<ScreenPermissionStatus>;
     logMedia: (message: string, details?: unknown) => Promise<{ ok: boolean }>;
+    openMediaPermissionSettings: (mediaType: "camera" | "microphone" | "screen") => Promise<{ ok: boolean }>;
     openScreenPermissionSettings: () => Promise<{ ok: boolean }>;
     requestMediaAccess: (mediaType: "camera" | "microphone") => Promise<{ granted: boolean; statuses: MediaPermissionStatuses }>;
     selectDesktopSource: (sourceId: string) => Promise<{ ok: boolean }>;

@@ -187,6 +187,54 @@ button:disabled {
     @apply rounded-md border border-white/[0.08] bg-garage-850/70 p-4;
   }
 
+  .permission-row {
+    @apply flex flex-wrap items-center justify-between gap-3 rounded-md border border-white/[0.08] bg-garage-850/70 p-4;
+  }
+
+  .permission-icon {
+    @apply grid h-10 w-10 shrink-0 place-items-center rounded bg-garage-950 text-garage-300;
+  }
+
+  .permission-icon.granted {
+    @apply bg-signal-green/10 text-signal-green;
+  }
+
+  .permission-icon.blocked {
+    @apply bg-signal-red/10 text-signal-red;
+  }
+
+  .permission-toggle {
+    @apply inline-flex h-10 min-w-36 items-center justify-between gap-3 rounded border border-white/10 bg-garage-950 px-3 text-sm font-semibold text-garage-100 transition hover:border-white/20 hover:bg-garage-800 focus:outline-none focus:ring-2 focus:ring-signal-blue/30;
+  }
+
+  .permission-status {
+    @apply text-garage-300;
+  }
+
+  .permission-status.granted {
+    @apply text-signal-green;
+  }
+
+  .permission-status.blocked {
+    @apply text-signal-red;
+  }
+
+  .permission-switch {
+    @apply relative h-5 w-9 shrink-0 rounded-full bg-garage-700 transition;
+  }
+
+  .permission-switch span {
+    @apply absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-garage-300 transition;
+  }
+
+  .permission-switch.on {
+    @apply bg-signal-green/70;
+  }
+
+  .permission-switch.on span {
+    @apply translate-x-4 bg-white;
+  }
+
   .level-meter {
     @apply h-3 overflow-hidden rounded bg-garage-950;
   }

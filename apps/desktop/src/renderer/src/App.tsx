@@ -15,6 +15,8 @@ import {
   ScreenShare,
   Send,
   Settings,
+  ShieldCheck,
+  RefreshCw,
   Eye,
   EyeOff,
   UserPlus,
@@ -124,6 +126,9 @@ function videoElementDetails(element: HTMLVideoElement) {
     hasSrcObject: Boolean(element.srcObject)
   };
 }
+
+type PermissionTab = "devices" | "permissions" | "connection" | "account";
+type PermissionKind = "camera" | "microphone" | "screen";
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem(tokenStorageKey));
@@ -1363,8 +1368,11 @@ function SettingsPanel({
   onLogout: () => void;
   onUserUpdated: (result: AuthResponse) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<"devices" | "connection" | "account">("devices");
+  const [activeTab, setActiveTab] = useState<PermissionTab>("devices");
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [permissionStatuses, setPermissionStatuses] = useState<MediaPermissionStatuses | null>(null);
+  const [permissionBusy, setPermissionBusy] = useState<PermissionKind | "refresh" | null>(null);
+  const [permissionError, setPermissionError] = useState<string | null>(null);
   const [selectedMicId, setSelectedMicId] = useState(() => localStorage.getItem(micDeviceStorageKey) ?? "");
   const [selectedCameraId, setSelectedCameraId] = useState(() => localStorage.getItem(cameraDeviceStorageKey) ?? "");
   const [selectedSpeakerId, setSelectedSpeakerId] = useState(() => localStorage.getItem(speakerDeviceStorageKey) ?? "");
@@ -1406,11 +1414,34 @@ function SettingsPanel({
     }
   }, []);
 
+  const loadPermissionStatuses = useCallback(async () => {
+    if (!window.garageNetDesktop?.getMediaPermissionStatuses) {
+      setPermissionStatuses({ camera: "unknown", microphone: "unknown", screen: "unknown" });
+      return;
+    }
+
+    try {
+      const statuses = await window.garageNetDesktop.getMediaPermissionStatuses();
+      setPermissionStatuses(statuses);
+      setPermissionError(null);
+    } catch (error) {
+      setPermissionError(error instanceof Error ? error.message : "Unable to read permissions.");
+    }
+  }, []);
+
   useEffect(() => {
     void loadDevices();
     navigator.mediaDevices?.addEventListener?.("devicechange", loadDevices);
     return () => navigator.mediaDevices?.removeEventListener?.("devicechange", loadDevices);
   }, [loadDevices]);
+
+  useEffect(() => {
+    void loadPermissionStatuses();
+    const interval = window.setInterval(() => {
+      void loadPermissionStatuses();
+    }, 5000);
+    return () => window.clearInterval(interval);
+  }, [loadPermissionStatuses]);
 
   useEffect(() => {
     localStorage.setItem(micDeviceStorageKey, selectedMicId);
@@ -1674,6 +1705,30 @@ function SettingsPanel({
     }
   }
 
+  async function refreshPermissions() {
+    setPermissionBusy("refresh");
+    await loadPermissionStatuses();
+    setPermissionBusy(null);
+  }
+
+  async function openPermission(kind: PermissionKind) {
+    setPermissionBusy(kind);
+    setPermissionError(null);
+
+    try {
+      if (kind === "camera" || kind === "microphone") {
+        await window.garageNetDesktop?.requestMediaAccess(kind);
+      }
+
+      await window.garageNetDesktop?.openMediaPermissionSettings(kind);
+      await loadPermissionStatuses();
+    } catch (error) {
+      setPermissionError(error instanceof Error ? error.message : "Unable to open macOS permissions.");
+    } finally {
+      setPermissionBusy(null);
+    }
+  }
+
   return (
     <div className="modal-backdrop">
       <section className="settings-shell">
@@ -1691,6 +1746,10 @@ function SettingsPanel({
             <button className={activeTab === "devices" ? "settings-tab settings-tab-active" : "settings-tab"} onClick={() => setActiveTab("devices")}>
               <Mic size={17} />
               Devices
+            </button>
+            <button className={activeTab === "permissions" ? "settings-tab settings-tab-active" : "settings-tab"} onClick={() => setActiveTab("permissions")}>
+              <ShieldCheck size={17} />
+              Permissions
             </button>
             <button className={activeTab === "connection" ? "settings-tab settings-tab-active" : "settings-tab"} onClick={() => setActiveTab("connection")}>
               <Radio size={17} />
@@ -1780,6 +1839,47 @@ function SettingsPanel({
                       ))}
                     </select>
                   </section>
+                </div>
+              </div>
+            ) : null}
+
+            {activeTab === "permissions" ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold">Permissions</h3>
+                    <p className="text-sm text-garage-300">Current macOS access for media features.</p>
+                  </div>
+                  <button className="btn-secondary" disabled={permissionBusy === "refresh"} onClick={() => void refreshPermissions()}>
+                    <RefreshCw size={16} />
+                    Refresh
+                  </button>
+                </div>
+
+                {permissionError ? <div className="rounded border border-signal-red/25 bg-signal-red/10 p-3 text-sm text-signal-red">{permissionError}</div> : null}
+
+                <div className="grid gap-3">
+                  <PermissionRow
+                    busy={permissionBusy === "camera"}
+                    icon={<Camera size={17} />}
+                    label="Camera"
+                    status={permissionStatuses?.camera ?? "unknown"}
+                    onOpen={() => void openPermission("camera")}
+                  />
+                  <PermissionRow
+                    busy={permissionBusy === "microphone"}
+                    icon={<Mic size={17} />}
+                    label="Microphone"
+                    status={permissionStatuses?.microphone ?? "unknown"}
+                    onOpen={() => void openPermission("microphone")}
+                  />
+                  <PermissionRow
+                    busy={permissionBusy === "screen"}
+                    icon={<ScreenShare size={17} />}
+                    label="Screen Recording"
+                    status={permissionStatuses?.screen ?? "unknown"}
+                    onOpen={() => void openPermission("screen")}
+                  />
                 </div>
               </div>
             ) : null}
@@ -1935,6 +2035,43 @@ function SettingsPanel({
         </div>
       </section>
     </div>
+  );
+}
+
+function PermissionRow({
+  busy,
+  icon,
+  label,
+  status,
+  onOpen
+}: {
+  busy: boolean;
+  icon: React.ReactNode;
+  label: string;
+  status: ScreenPermissionStatus;
+  onOpen: () => void;
+}) {
+  const granted = status === "granted";
+  const blocked = status === "denied" || status === "restricted";
+  const statusLabel = status === "not-determined" ? "Not asked" : status.charAt(0).toUpperCase() + status.slice(1);
+  const statusClass = granted ? "permission-status granted" : blocked ? "permission-status blocked" : "permission-status";
+
+  return (
+    <section className="permission-row">
+      <div className="flex min-w-0 items-center gap-3">
+        <div className={granted ? "permission-icon granted" : blocked ? "permission-icon blocked" : "permission-icon"}>{icon}</div>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-garage-100">{label}</p>
+          <p className="text-xs text-garage-400">{statusLabel}</p>
+        </div>
+      </div>
+      <button className="permission-toggle" disabled={busy} aria-pressed={granted} onClick={onOpen}>
+        <span className={statusClass}>{busy ? "Opening" : statusLabel}</span>
+        <span className={granted ? "permission-switch on" : "permission-switch"}>
+          <span />
+        </span>
+      </button>
+    </section>
   );
 }
 
