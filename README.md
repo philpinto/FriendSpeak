@@ -97,6 +97,7 @@ The seed script creates one default server, text/voice channels, an admin user, 
 - Start a DM and confirm realtime delivery between clients.
 - Join a voice channel from two clients and confirm both users appear in the voice roster.
 - Toggle mute and deafen and confirm the UI state changes.
+- Open Settings, choose microphone/camera/speaker devices, and confirm the preview/mic level surface renders.
 - Create a party, invite another user, and join the party room.
 - Toggle camera and confirm local/remote video tiles render.
 - Start screen share and confirm the remote participant sees the shared track.
@@ -159,7 +160,7 @@ Implemented:
 - Prisma/PostgreSQL schema, initial migration, and seed script for the default Camp server, channels, admin, and test users.
 - Socket.IO realtime messaging, typing, presence, party invitations, and voice/party state events.
 - LiveKit token endpoint with room access validation for voice channels, parties, and DM calls.
-- Electron + React desktop client with login/register, persistent token storage, channel list, text messages, DMs, presence, voice channel join/leave, mute/deafen, party modal, camera toggle, and screen share toggle.
+- Electron + React desktop client with login/register, persistent token storage, channel list, text messages, DMs, presence, voice channel join/leave, mute/deafen, party modal, device settings, camera preview, mic level meter, camera toggle, and screen share toggle.
 - Tests for password auth, message validation, LiveKit token generation, and API health.
 
 Known local verification note:

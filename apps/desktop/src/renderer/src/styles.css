@@ -127,6 +127,46 @@ button:disabled {
     @apply w-full max-w-md rounded-lg border border-white/10 bg-garage-900 p-5 shadow-2xl shadow-black/40;
   }
 
+  .settings-shell {
+    @apply max-h-[calc(100vh-2rem)] w-full max-w-5xl overflow-hidden rounded-lg border border-white/10 bg-garage-900 shadow-2xl shadow-black/40;
+  }
+
+  .settings-sidebar {
+    @apply flex gap-2 border-b border-white/[0.08] bg-garage-950/45 p-3 md:flex-col md:border-b-0 md:border-r;
+  }
+
+  .settings-tab {
+    @apply inline-flex h-10 min-w-0 items-center gap-2 rounded px-3 text-left text-sm font-medium text-garage-300 transition hover:bg-white/[0.06] hover:text-garage-50 focus:outline-none focus:ring-2 focus:ring-signal-blue/30;
+  }
+
+  .settings-tab-active {
+    @apply bg-signal-blue/[0.12] text-garage-50;
+  }
+
+  .settings-content {
+    @apply max-h-[calc(100vh-9rem)] overflow-y-auto p-5;
+  }
+
+  .settings-card {
+    @apply rounded-md border border-white/[0.08] bg-garage-850/70 p-4;
+  }
+
+  .level-meter {
+    @apply h-3 overflow-hidden rounded bg-garage-950;
+  }
+
+  .level-meter-fill {
+    @apply block h-full rounded bg-signal-green transition-[width] duration-100;
+  }
+
+  .camera-preview {
+    @apply relative mb-3 grid aspect-video place-items-center overflow-hidden rounded border border-white/[0.08] bg-garage-950 text-sm font-medium text-garage-400;
+  }
+
+  .camera-preview video {
+    @apply h-full w-full object-cover;
+  }
+
   .media-button {
     @apply inline-flex h-10 items-center justify-center gap-1.5 rounded border border-white/10 bg-garage-850 px-2 text-xs font-semibold text-garage-200 transition hover:bg-garage-800;
   }

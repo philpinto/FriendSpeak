@@ -62,6 +62,19 @@ interface LiveKitTokenResponse {
 }
 
 const tokenStorageKey = "camp.accessToken";
+const micDeviceStorageKey = "camp.settings.micDeviceId";
+const cameraDeviceStorageKey = "camp.settings.cameraDeviceId";
+const speakerDeviceStorageKey = "camp.settings.speakerDeviceId";
+const speakerDeviceChangeEvent = "camp:speaker-device-change";
+
+function preferredDevice(key: string) {
+  return localStorage.getItem(key) || undefined;
+}
+
+function preferredCaptureOptions(key: string) {
+  const deviceId = preferredDevice(key);
+  return deviceId ? { deviceId: { exact: deviceId } } : undefined;
+}
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem(tokenStorageKey));
@@ -319,7 +332,7 @@ export default function App() {
 
     const room = makeRoom();
     await room.connect(response.url, response.token);
-    await room.localParticipant.setMicrophoneEnabled(true);
+    await room.localParticipant.setMicrophoneEnabled(true, preferredCaptureOptions(micDeviceStorageKey));
 
     setActiveRoom(room);
     setActiveRoomName(roomName);
@@ -367,7 +380,7 @@ export default function App() {
   async function toggleCamera() {
     if (!activeRoom) return;
     const next = !cameraOn;
-    await activeRoom.localParticipant.setCameraEnabled(next);
+    await activeRoom.localParticipant.setCameraEnabled(next, preferredCaptureOptions(cameraDeviceStorageKey));
     setCameraOn(next);
     setMediaParticipants(collectParticipants(activeRoom));
   }
@@ -838,6 +851,7 @@ function MediaPanel({
 function VideoTile({ participant, deafened }: { participant: MediaParticipant; deafened: boolean }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [speakerDeviceId, setSpeakerDeviceId] = useState(() => preferredDevice(speakerDeviceStorageKey) ?? "");
   const trackSid = participant.screenTrackSid ?? participant.cameraTrackSid;
 
   useEffect(() => {
@@ -857,11 +871,21 @@ function VideoTile({ participant, deafened }: { participant: MediaParticipant; d
     const publication = getPublications(participant.participant).find((item) => item.kind === Track.Kind.Audio);
     publication?.audioTrack?.attach(element);
     element.muted = deafened;
+    const output = element as HTMLAudioElement & { setSinkId?: (sinkId: string) => Promise<void> };
+    if (speakerDeviceId && output.setSinkId) {
+      void output.setSinkId(speakerDeviceId).catch(() => undefined);
+    }
 
     return () => {
       publication?.audioTrack?.detach(element);
     };
-  }, [deafened, participant.isLocal, participant.participant]);
+  }, [deafened, participant.isLocal, participant.participant, speakerDeviceId]);
+
+  useEffect(() => {
+    const updateSpeaker = () => setSpeakerDeviceId(preferredDevice(speakerDeviceStorageKey) ?? "");
+    window.addEventListener(speakerDeviceChangeEvent, updateSpeaker);
+    return () => window.removeEventListener(speakerDeviceChangeEvent, updateSpeaker);
+  }, []);
 
   return (
     <div className={participant.isSpeaking ? "video-tile speaking" : "video-tile"}>
@@ -953,33 +977,279 @@ function SettingsPanel({
   onClose: () => void;
   onLogout: () => void;
 }) {
+  const [activeTab, setActiveTab] = useState<"devices" | "connection" | "account">("devices");
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedMicId, setSelectedMicId] = useState(() => localStorage.getItem(micDeviceStorageKey) ?? "");
+  const [selectedCameraId, setSelectedCameraId] = useState(() => localStorage.getItem(cameraDeviceStorageKey) ?? "");
+  const [selectedSpeakerId, setSelectedSpeakerId] = useState(() => localStorage.getItem(speakerDeviceStorageKey) ?? "");
+  const [previewEnabled, setPreviewEnabled] = useState(false);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [micLevel, setMicLevel] = useState(0);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const microphones = useMemo(() => devices.filter((device) => device.kind === "audioinput"), [devices]);
+  const cameras = useMemo(() => devices.filter((device) => device.kind === "videoinput"), [devices]);
+  const speakers = useMemo(() => devices.filter((device) => device.kind === "audiooutput"), [devices]);
+
+  const loadDevices = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) {
+      setDeviceError("This runtime does not expose media device controls.");
+      return;
+    }
+
+    try {
+      const nextDevices = await navigator.mediaDevices.enumerateDevices();
+      setDevices(nextDevices);
+      setDeviceError(null);
+    } catch (error) {
+      setDeviceError(error instanceof Error ? error.message : "Unable to read media devices.");
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDevices();
+    navigator.mediaDevices?.addEventListener?.("devicechange", loadDevices);
+    return () => navigator.mediaDevices?.removeEventListener?.("devicechange", loadDevices);
+  }, [loadDevices]);
+
+  useEffect(() => {
+    localStorage.setItem(micDeviceStorageKey, selectedMicId);
+  }, [selectedMicId]);
+
+  useEffect(() => {
+    localStorage.setItem(cameraDeviceStorageKey, selectedCameraId);
+  }, [selectedCameraId]);
+
+  useEffect(() => {
+    localStorage.setItem(speakerDeviceStorageKey, selectedSpeakerId);
+    window.dispatchEvent(new CustomEvent(speakerDeviceChangeEvent, { detail: selectedSpeakerId }));
+  }, [selectedSpeakerId]);
+
+  useEffect(() => {
+    if (!previewEnabled) {
+      if (videoRef.current) videoRef.current.srcObject = null;
+      setMicLevel(0);
+      return;
+    }
+
+    let stopped = false;
+    let animationFrame = 0;
+    let audioContext: AudioContext | null = null;
+    let previewStream: MediaStream | null = null;
+
+    async function startPreview() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: selectedMicId ? { deviceId: { exact: selectedMicId } } : true,
+          video: selectedCameraId ? { deviceId: { exact: selectedCameraId } } : true
+        });
+
+        if (stopped) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        previewStream = stream;
+        setDeviceError(null);
+
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => undefined);
+        }
+
+        await loadDevices();
+
+        const audioTracks = stream.getAudioTracks();
+        if (audioTracks.length > 0) {
+          audioContext = new AudioContext();
+          const source = audioContext.createMediaStreamSource(new MediaStream(audioTracks));
+          const analyser = audioContext.createAnalyser();
+          const data = new Uint8Array(analyser.fftSize);
+          source.connect(analyser);
+
+          const updateLevel = () => {
+            analyser.getByteTimeDomainData(data);
+            let sum = 0;
+            for (const value of data) {
+              const centered = value - 128;
+              sum += centered * centered;
+            }
+            const rms = Math.sqrt(sum / data.length);
+            setMicLevel(Math.min(100, Math.round((rms / 42) * 100)));
+            animationFrame = window.requestAnimationFrame(updateLevel);
+          };
+
+          updateLevel();
+        }
+      } catch (error) {
+        setPreviewEnabled(false);
+        setDeviceError(error instanceof Error ? error.message : "Unable to start camera or microphone preview.");
+      }
+    }
+
+    void startPreview();
+
+    return () => {
+      stopped = true;
+      window.cancelAnimationFrame(animationFrame);
+      previewStream?.getTracks().forEach((track) => track.stop());
+      void audioContext?.close();
+      if (videoRef.current) videoRef.current.srcObject = null;
+      setMicLevel(0);
+    };
+  }, [loadDevices, previewEnabled, selectedCameraId, selectedMicId]);
+
+  const socketTone = socketState === "online" ? "text-signal-green" : socketState === "connecting" ? "text-amber-300" : "text-signal-red";
+
   return (
     <div className="modal-backdrop">
-      <section className="modal-panel">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Settings</h2>
+      <section className="settings-shell">
+        <div className="flex items-start justify-between border-b border-white/[0.08] p-5">
+          <div>
+            <h2 className="text-xl font-semibold">Settings</h2>
+            <p className="mt-1 text-sm text-garage-300">Tune Camp for this computer.</p>
+          </div>
           <button className="icon-ghost" onClick={onClose}>
             <ChevronRight size={20} />
           </button>
         </div>
-        <dl className="mt-5 space-y-3 text-sm">
-          <div>
-            <dt className="text-garage-400">API</dt>
-            <dd className="break-all text-garage-100">{apiUrl}</dd>
+        <div className="grid min-h-[560px] grid-cols-1 md:grid-cols-[220px_1fr]">
+          <nav className="settings-sidebar" aria-label="Settings sections">
+            <button className={activeTab === "devices" ? "settings-tab settings-tab-active" : "settings-tab"} onClick={() => setActiveTab("devices")}>
+              <Mic size={17} />
+              Devices
+            </button>
+            <button className={activeTab === "connection" ? "settings-tab settings-tab-active" : "settings-tab"} onClick={() => setActiveTab("connection")}>
+              <Radio size={17} />
+              Connection
+            </button>
+            <button className={activeTab === "account" ? "settings-tab settings-tab-active" : "settings-tab"} onClick={() => setActiveTab("account")}>
+              <Settings size={17} />
+              Account
+            </button>
+          </nav>
+
+          <div className="settings-content">
+            {activeTab === "devices" ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold">Voice and video</h3>
+                    <p className="text-sm text-garage-300">Choose the devices Camp should prefer on this machine.</p>
+                  </div>
+                  <button className={previewEnabled ? "btn-secondary" : "btn-primary"} onClick={() => setPreviewEnabled((value) => !value)}>
+                    {previewEnabled ? <MicOff size={16} /> : <Camera size={16} />}
+                    {previewEnabled ? "Stop preview" : "Start preview"}
+                  </button>
+                </div>
+
+                {deviceError ? <div className="rounded border border-signal-red/25 bg-signal-red/10 p-3 text-sm text-signal-red">{deviceError}</div> : null}
+
+                <div className="grid gap-4 lg:grid-cols-[1fr_260px]">
+                  <div className="space-y-4">
+                    <section className="settings-card">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-garage-100">
+                        <Mic size={16} />
+                        Microphone
+                      </div>
+                      <select className="field-input" value={selectedMicId} onChange={(event) => setSelectedMicId(event.target.value)}>
+                        <option value="">System default</option>
+                        {microphones.map((device, index) => (
+                          <option key={device.deviceId || index} value={device.deviceId}>
+                            {device.label || `Microphone ${index + 1}`}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="mt-4">
+                        <div className="mb-2 flex items-center justify-between text-xs text-garage-300">
+                          <span>Input level</span>
+                          <span>{previewEnabled ? `${micLevel}%` : "Preview off"}</span>
+                        </div>
+                        <div className="level-meter" aria-label="Microphone input level">
+                          <span className="level-meter-fill" style={{ width: `${micLevel}%` }} />
+                        </div>
+                      </div>
+                    </section>
+
+                    <section className="settings-card">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-garage-100">
+                        <Volume2 size={16} />
+                        Speaker
+                      </div>
+                      <select className="field-input" value={selectedSpeakerId} onChange={(event) => setSelectedSpeakerId(event.target.value)}>
+                        <option value="">System default</option>
+                        {speakers.map((device, index) => (
+                          <option key={device.deviceId || index} value={device.deviceId}>
+                            {device.label || `Speaker ${index + 1}`}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-2 text-xs text-garage-400">Output selection is saved for call audio where the runtime supports it.</p>
+                    </section>
+                  </div>
+
+                  <section className="settings-card">
+                    <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-garage-100">
+                      <Camera size={16} />
+                      Camera
+                    </div>
+                    <div className="camera-preview">
+                      <video ref={videoRef} muted playsInline />
+                      {!previewEnabled ? <span>Preview off</span> : null}
+                    </div>
+                    <select className="field-input" value={selectedCameraId} onChange={(event) => setSelectedCameraId(event.target.value)}>
+                      <option value="">System default</option>
+                      {cameras.map((device, index) => (
+                        <option key={device.deviceId || index} value={device.deviceId}>
+                          {device.label || `Camera ${index + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </section>
+                </div>
+              </div>
+            ) : null}
+
+            {activeTab === "connection" ? (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-lg font-semibold">Connection</h3>
+                  <p className="text-sm text-garage-300">Server endpoints currently used by this build.</p>
+                </div>
+                <dl className="grid gap-3 text-sm">
+                  <div className="settings-card">
+                    <dt className="text-garage-400">API</dt>
+                    <dd className="mt-1 break-all text-garage-100">{apiUrl}</dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">WebSocket</dt>
+                    <dd className="mt-1 break-all text-garage-100">{wsUrl}</dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Realtime</dt>
+                    <dd className={`mt-1 font-medium capitalize ${socketTone}`}>{socketState}</dd>
+                  </div>
+                </dl>
+              </div>
+            ) : null}
+
+            {activeTab === "account" ? (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-lg font-semibold">Account</h3>
+                  <p className="text-sm text-garage-300">Session controls for this desktop client.</p>
+                </div>
+                <section className="settings-card">
+                  <p className="text-sm text-garage-200">Sign out of Camp on this computer.</p>
+                  <button className="btn-secondary mt-4" onClick={onLogout}>
+                    <LogOut size={16} />
+                    Logout
+                  </button>
+                </section>
+              </div>
+            ) : null}
           </div>
-          <div>
-            <dt className="text-garage-400">WebSocket</dt>
-            <dd className="break-all text-garage-100">{wsUrl}</dd>
-          </div>
-          <div>
-            <dt className="text-garage-400">Realtime</dt>
-            <dd className="text-garage-100">{socketState}</dd>
-          </div>
-        </dl>
-        <button className="btn-secondary mt-6 w-full justify-center" onClick={onLogout}>
-          <LogOut size={16} />
-          Logout
-        </button>
+        </div>
       </section>
     </div>
   );
