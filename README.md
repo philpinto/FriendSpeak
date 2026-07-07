@@ -45,6 +45,7 @@ JWT_SECRET=change-me
 LIVEKIT_API_KEY=devkey
 LIVEKIT_API_SECRET=secret
 LIVEKIT_URL=ws://localhost:7880
+LIVEKIT_NODE_IP=127.0.0.1
 SERVER_PORT=4000
 VITE_API_URL=http://localhost:4000
 VITE_WS_URL=ws://localhost:4000

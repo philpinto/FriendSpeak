@@ -6,6 +6,7 @@ services:
     ports: !reset []
 
   livekit:
+    command: --config /livekit.yaml --node-ip ${LIVEKIT_NODE_IP}
     volumes:
       - ./livekit.prod.yaml:/livekit.yaml:ro
 
@@ -14,7 +15,7 @@ services:
       - "4000:4000"
 
   caddy:
-    profiles: []
+    profiles: !reset []
     volumes:
       - ./caddy/Caddyfile.prod:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
