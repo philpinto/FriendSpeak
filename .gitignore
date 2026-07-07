@@ -1,0 +1,15 @@
+node_modules
+.env
+.env.local
+.DS_Store
+dist
+out
+coverage
+*.log
+*.tsbuildinfo
+apps/desktop/dist-electron
+apps/desktop/release
+apps/server/generated
+prisma/migrations/*/migration_lock.toml
+apps/desktop/electron.vite.config.js
+apps/desktop/electron.vite.config.d.ts

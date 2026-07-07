@@ -1,0 +1,27 @@
+{
+  "name": "friendspeak",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Private self-hosted desktop voice, video, and text chat for a small friend group.",
+  "packageManager": "pnpm@11.7.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter @garagenet/server --filter @garagenet/desktop dev",
+    "dev:server": "pnpm --filter @garagenet/server dev",
+    "dev:desktop": "pnpm --filter @garagenet/desktop dev",
+    "docker:up": "docker compose --env-file .env -f infra/docker-compose.yml up -d",
+    "docker:down": "docker compose --env-file .env -f infra/docker-compose.yml down",
+    "db:generate": "pnpm --filter @garagenet/server db:generate",
+    "db:migrate": "pnpm --filter @garagenet/server db:migrate",
+    "db:seed": "pnpm --filter @garagenet/server db:seed",
+    "build": "pnpm -r --filter @garagenet/shared --filter @garagenet/server --filter @garagenet/desktop build",
+    "test": "pnpm -r --filter @garagenet/server test",
+    "lint": "pnpm -r lint"
+  },
+  "devDependencies": {
+    "@prisma/client": "^6.19.3",
+    "@types/node": "^24.0.0",
+    "concurrently": "^9.1.2",
+    "prisma": "^6.19.3",
+    "typescript": "^5.8.3"
+  }
+}

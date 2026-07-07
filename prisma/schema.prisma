@@ -1,0 +1,110 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  displayName  String?
+  passwordHash String
+  avatarUrl    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships   ServerMember[]
+  messages      Message[]
+  dmMemberships DmParticipant[]
+  refreshTokens RefreshToken[]
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Server {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+
+  channels Channel[]
+  members  ServerMember[]
+}
+
+model ServerMember {
+  id        String   @id @default(cuid())
+  userId    String
+  serverId  String
+  role      String   @default("member")
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, serverId])
+}
+
+model Channel {
+  id        String   @id @default(cuid())
+  serverId  String
+  name      String
+  type      String
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  server   Server    @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@index([serverId, type, position])
+}
+
+model Message {
+  id         String   @id @default(cuid())
+  authorId   String
+  channelId  String?
+  dmThreadId String?
+  content    String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  author   User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  channel  Channel?  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  dmThread DmThread? @relation(fields: [dmThreadId], references: [id], onDelete: Cascade)
+
+  @@index([channelId, createdAt])
+  @@index([dmThreadId, createdAt])
+}
+
+model DmThread {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  participants DmParticipant[]
+  messages     Message[]
+}
+
+model DmParticipant {
+  id         String @id @default(cuid())
+  userId     String
+  dmThreadId String
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dmThread DmThread @relation(fields: [dmThreadId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dmThreadId])
+  @@index([dmThreadId])
+}
