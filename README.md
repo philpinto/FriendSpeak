@@ -39,6 +39,7 @@ Required variables:
 
 ```env
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/camp
+POSTGRES_PASSWORD=postgres
 REDIS_URL=redis://localhost:6379
 JWT_SECRET=change-me
 LIVEKIT_API_KEY=devkey
@@ -120,6 +121,12 @@ For a TLS reverse proxy with the included Caddy service:
 
 ```bash
 docker compose --env-file .env -f infra/docker-compose.yml --profile proxy up -d --build
+```
+
+For the production server, use the production override so Postgres and Redis stay internal:
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.prod.yml up -d --build
 ```
 
 Before exposing the app outside your LAN, edit `.env`:

@@ -1,0 +1,21 @@
+services:
+  postgres:
+    ports: !reset []
+
+  redis:
+    ports: !reset []
+
+  livekit:
+    volumes:
+      - ./livekit.prod.yaml:/livekit.yaml:ro
+
+  server:
+    ports:
+      - "4000:4000"
+
+  caddy:
+    profiles: []
+    volumes:
+      - ./caddy/Caddyfile.prod:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config

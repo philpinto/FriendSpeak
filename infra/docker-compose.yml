@@ -5,7 +5,7 @@ services:
     environment:
       POSTGRES_DB: camp
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     ports:
       - "5432:5432"
     volumes:
@@ -53,6 +53,7 @@ services:
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
       LIVEKIT_URL: ${LIVEKIT_URL}
       SERVER_PORT: ${SERVER_PORT:-4000}
+      NODE_ENV: ${NODE_ENV:-production}
     ports:
       - "4000:4000"
 
