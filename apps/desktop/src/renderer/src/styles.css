@@ -131,6 +131,10 @@ button:disabled {
     @apply max-h-[calc(100vh-2rem)] w-full max-w-5xl overflow-hidden rounded-lg border border-white/10 bg-garage-900 shadow-2xl shadow-black/40;
   }
 
+  .settings-close {
+    @apply grid h-10 w-10 shrink-0 place-items-center rounded border border-white/10 bg-garage-850 text-garage-200 transition hover:border-white/20 hover:bg-garage-800 hover:text-garage-50 focus:outline-none focus:ring-2 focus:ring-signal-blue/30;
+  }
+
   .settings-sidebar {
     @apply flex gap-2 border-b border-white/[0.08] bg-garage-950/45 p-3 md:flex-col md:border-b-0 md:border-r;
   }

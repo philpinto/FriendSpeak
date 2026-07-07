@@ -20,7 +20,8 @@ import {
   UserPlus,
   Users,
   Volume2,
-  VolumeX
+  VolumeX,
+  X
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
@@ -1082,6 +1083,14 @@ function SettingsPanel({
   }, [currentUser.displayName, currentUser.username]);
 
   useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
     if (!previewEnabled) {
       if (videoRef.current) videoRef.current.srcObject = null;
       setMicLevel(0);
@@ -1215,8 +1224,8 @@ function SettingsPanel({
             <h2 className="text-xl font-semibold">Settings</h2>
             <p className="mt-1 text-sm text-garage-300">Tune Camp for this computer.</p>
           </div>
-          <button className="icon-ghost" onClick={onClose}>
-            <ChevronRight size={20} />
+          <button className="settings-close" title="Close settings" aria-label="Close settings" onClick={onClose}>
+            <X size={20} />
           </button>
         </div>
         <div className="grid min-h-[560px] grid-cols-1 md:grid-cols-[220px_1fr]">
