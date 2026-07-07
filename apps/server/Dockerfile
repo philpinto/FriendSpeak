@@ -21,6 +21,7 @@ FROM base AS runtime
 ENV NODE_ENV=production
 RUN apt-get update -y && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/node_modules /app/node_modules
+COPY --from=build /app/package.json /app/pnpm-workspace.yaml /app/tsconfig.base.json /app/
 COPY --from=build /app/packages/shared /app/packages/shared
 COPY --from=build /app/apps/server /app/apps/server
 COPY --from=build /app/prisma /app/prisma

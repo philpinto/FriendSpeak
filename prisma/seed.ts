@@ -12,13 +12,15 @@ const adminUsername = process.env.SEED_ADMIN_USERNAME ?? "admin";
 const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "password";
 
 async function upsertUser(username: string, password: string, displayName: string) {
+  const passwordHash = await hashPassword(password);
+
   return prisma.user.upsert({
     where: { username },
-    update: { displayName },
+    update: { displayName, passwordHash },
     create: {
       username,
       displayName,
-      passwordHash: await hashPassword(password)
+      passwordHash
     }
   });
 }

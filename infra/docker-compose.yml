@@ -54,6 +54,8 @@ services:
       LIVEKIT_URL: ${LIVEKIT_URL}
       SERVER_PORT: ${SERVER_PORT:-4000}
       NODE_ENV: ${NODE_ENV:-production}
+      SEED_ADMIN_USERNAME: ${SEED_ADMIN_USERNAME:-admin}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-password}
     ports:
       - "4000:4000"
 
