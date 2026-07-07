@@ -15,8 +15,16 @@ interface MediaPermissionStatuses {
   screen: ScreenPermissionStatus;
 }
 
+interface CampAppInfo {
+  version: string;
+  platform: string;
+  arch: string;
+  packaged: boolean;
+}
+
 interface Window {
   garageNetDesktop?: {
+    getAppInfo: () => Promise<CampAppInfo>;
     getDesktopSources: () => Promise<DesktopSourcePreview[]>;
     getMediaPermissionStatuses: () => Promise<MediaPermissionStatuses>;
     getScreenPermissionStatus: () => Promise<ScreenPermissionStatus>;

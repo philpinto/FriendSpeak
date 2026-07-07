@@ -4,6 +4,7 @@ import jwt from "@fastify/jwt";
 import sensible from "@fastify/sensible";
 import Fastify from "fastify";
 import { env } from "./lib/env.js";
+import { serverVersion } from "./lib/version.js";
 import { adminRoutes } from "./routes/admin.js";
 import { authRoutes } from "./routes/auth.js";
 import { channelRoutes } from "./routes/channels.js";
@@ -27,7 +28,8 @@ export async function buildServer() {
     secret: env.JWT_SECRET
   });
 
-  app.get("/health", async () => ({ ok: true, service: "camp-server" }));
+  app.get("/health", async () => ({ ok: true, service: "camp-server", version: serverVersion }));
+  app.get("/version", async () => ({ service: "camp-server", version: serverVersion }));
 
   await app.register(adminRoutes);
   await app.register(authRoutes);

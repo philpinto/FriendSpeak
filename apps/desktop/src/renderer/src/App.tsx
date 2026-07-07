@@ -40,7 +40,18 @@ import type {
   PublicUser
 } from "@camp/shared";
 import { apiRequest, jsonBody } from "./lib/api";
-import { API_URL, WS_URL, WS_URLS, getActiveLiveKitUrl, orderedEndpointIndexes, setActiveEndpointIndex } from "./lib/config";
+import {
+  API_URL,
+  API_URLS,
+  LIVEKIT_URLS,
+  WS_URL,
+  WS_URLS,
+  getActiveEndpointIndex,
+  getActiveEndpointLabel,
+  getActiveLiveKitUrl,
+  orderedEndpointIndexes,
+  setActiveEndpointIndex
+} from "./lib/config";
 import { attachRoomListeners, collectParticipants, makeRoom, type MediaParticipant } from "./lib/livekit";
 
 type View =
@@ -820,11 +831,13 @@ export default function App() {
 
       {settingsOpen ? (
         <SettingsPanel
-          apiUrl={API_URL}
-          wsUrl={WS_URL}
+          apiUrl={API_URLS[getActiveEndpointIndex()] ?? API_URL}
+          wsUrl={WS_URLS[getActiveEndpointIndex()] ?? WS_URL}
+          liveKitUrl={LIVEKIT_URLS[getActiveEndpointIndex()] ?? null}
           socketState={socketState}
           token={token}
           currentUser={currentUser}
+          liveKitStatus={activeRoom ? String(activeRoom.state) : "not connected"}
           onClose={() => setSettingsOpen(false)}
           onLogout={() => void logout()}
           onUserUpdated={updateCurrentUser}
@@ -1438,18 +1451,22 @@ function ShareSourceButton({ source, onSelect }: { source: DesktopSourcePreview;
 function SettingsPanel({
   apiUrl,
   wsUrl,
+  liveKitUrl,
   socketState,
   token,
   currentUser,
+  liveKitStatus,
   onClose,
   onLogout,
   onUserUpdated
 }: {
   apiUrl: string;
   wsUrl: string;
+  liveKitUrl: string | null;
   socketState: string;
   token: string;
   currentUser: PublicUser;
+  liveKitStatus: string;
   onClose: () => void;
   onLogout: () => void;
   onUserUpdated: (result: AuthResponse) => void;
@@ -1479,6 +1496,11 @@ function SettingsPanel({
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
   const [showAccountPasswords, setShowAccountPasswords] = useState(false);
+  const [appInfo, setAppInfo] = useState<CampAppInfo | null>(null);
+  const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
+  const [serverVersion, setServerVersion] = useState<string | null>(null);
+  const [diagnosticsMessage, setDiagnosticsMessage] = useState<string | null>(null);
+  const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const microphones = useMemo(() => devices.filter((device) => device.kind === "audioinput"), [devices]);
@@ -1515,6 +1537,35 @@ function SettingsPanel({
     }
   }, []);
 
+  const loadConnectionDiagnostics = useCallback(async () => {
+    setApiStatus("checking");
+    setDiagnosticsError(null);
+    try {
+      const [serverInfo, nextAppInfo] = await Promise.all([
+        apiRequest<{ service: string; version: string }>("/version", { token }),
+        window.garageNetDesktop?.getAppInfo?.() ??
+          Promise.resolve({
+            version: "dev",
+            platform: navigator.platform,
+            arch: "browser",
+            packaged: false
+          })
+      ]);
+      setApiStatus("online");
+      setServerVersion(serverInfo.version);
+      setAppInfo(nextAppInfo);
+    } catch (error) {
+      setApiStatus("offline");
+      setDiagnosticsError(error instanceof Error ? error.message : "Unable to reach Camp server");
+      setAppInfo({
+        version: "dev",
+        platform: navigator.platform,
+        arch: "browser",
+        packaged: false
+      });
+    }
+  }, [token]);
+
   useEffect(() => {
     void loadDevices();
     navigator.mediaDevices?.addEventListener?.("devicechange", loadDevices);
@@ -1528,6 +1579,10 @@ function SettingsPanel({
     }, 5000);
     return () => window.clearInterval(interval);
   }, [loadPermissionStatuses]);
+
+  useEffect(() => {
+    void loadConnectionDiagnostics();
+  }, [loadConnectionDiagnostics]);
 
   useEffect(() => {
     localStorage.setItem(micDeviceStorageKey, selectedMicId);
@@ -1716,6 +1771,11 @@ function SettingsPanel({
   }, [loadDevices, previewEnabled, selectedCameraId, selectedMicId]);
 
   const socketTone = socketState === "online" ? "text-signal-green" : socketState === "connecting" ? "text-amber-300" : "text-signal-red";
+  const diagnosticEndpointIndex = getActiveEndpointIndex();
+  const diagnosticEndpointLabel = getActiveEndpointLabel();
+  const diagnosticApiUrl = API_URLS[diagnosticEndpointIndex] ?? apiUrl;
+  const diagnosticWsUrl = WS_URLS[diagnosticEndpointIndex] ?? wsUrl;
+  const diagnosticLiveKitUrl = LIVEKIT_URLS[diagnosticEndpointIndex] ?? liveKitUrl;
 
   async function saveProfile(event: React.FormEvent) {
     event.preventDefault();
@@ -1794,7 +1854,37 @@ function SettingsPanel({
   async function refreshPermissions() {
     setPermissionBusy("refresh");
     await loadPermissionStatuses();
+    await loadConnectionDiagnostics();
     setPermissionBusy(null);
+  }
+
+  async function copyDiagnostics() {
+    setDiagnosticsMessage(null);
+    setDiagnosticsError(null);
+    const lines = [
+      "Camp diagnostics",
+      `App version: ${appInfo?.version ?? "unknown"}`,
+      `Server version: ${serverVersion ?? "unknown"}`,
+      `Platform: ${appInfo ? `${appInfo.platform}/${appInfo.arch}` : navigator.platform}`,
+      `Packaged: ${appInfo?.packaged ?? false}`,
+      `Endpoint: ${diagnosticEndpointLabel}`,
+      `API URL: ${diagnosticApiUrl}`,
+      `Socket.IO URL: ${diagnosticWsUrl}`,
+      `LiveKit URL: ${diagnosticLiveKitUrl ?? "server-provided"}`,
+      `API status: ${apiStatus}`,
+      `Socket.IO status: ${socketState}`,
+      `LiveKit status: ${liveKitStatus}`,
+      `Camera permission: ${permissionStatuses?.camera ?? "unknown"}`,
+      `Microphone permission: ${permissionStatuses?.microphone ?? "unknown"}`,
+      `Screen recording permission: ${permissionStatuses?.screen ?? "unknown"}`
+    ];
+
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setDiagnosticsMessage("Diagnostics copied");
+    } catch (error) {
+      setDiagnosticsError(error instanceof Error ? error.message : "Unable to copy diagnostics");
+    }
   }
 
   async function openPermission(kind: PermissionKind) {
@@ -1985,22 +2075,87 @@ function SettingsPanel({
 
             {activeTab === "connection" ? (
               <div className="space-y-4">
-                <div>
-                  <h3 className="text-lg font-semibold">Connection</h3>
-                  <p className="text-sm text-garage-300">Server endpoints currently used by this build.</p>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold">Diagnostics</h3>
+                    <p className="text-sm text-garage-300">Connection, endpoint, version, and permission status.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button className="btn-secondary" onClick={() => void loadConnectionDiagnostics()}>
+                      <RefreshCw size={16} />
+                      Refresh
+                    </button>
+                    <button className="btn-primary" onClick={() => void copyDiagnostics()}>
+                      Copy diagnostics
+                    </button>
+                  </div>
                 </div>
-                <dl className="grid gap-3 text-sm">
+
+                {diagnosticsError ? <p className="rounded bg-signal-red/10 px-3 py-2 text-sm text-signal-red">{diagnosticsError}</p> : null}
+                {diagnosticsMessage ? <p className="rounded bg-signal-green/10 px-3 py-2 text-sm text-signal-green">{diagnosticsMessage}</p> : null}
+
+                <dl className="grid gap-3 text-sm md:grid-cols-3">
                   <div className="settings-card">
                     <dt className="text-garage-400">API</dt>
-                    <dd className="mt-1 break-all text-garage-100">{apiUrl}</dd>
+                    <dd className={`mt-1 font-medium capitalize ${apiStatus === "online" ? "text-signal-green" : apiStatus === "checking" ? "text-amber-300" : "text-signal-red"}`}>
+                      {apiStatus}
+                    </dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Socket.IO</dt>
+                    <dd className={`mt-1 font-medium capitalize ${socketTone}`}>{socketState}</dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">LiveKit</dt>
+                    <dd className="mt-1 font-medium capitalize text-garage-100">{liveKitStatus}</dd>
+                  </div>
+                </dl>
+
+                <dl className="grid gap-3 text-sm">
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Active endpoint</dt>
+                    <dd className="mt-1 font-medium capitalize text-garage-100">{diagnosticEndpointLabel.replace("-", " ")}</dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">API</dt>
+                    <dd className="mt-1 break-all text-garage-100">{diagnosticApiUrl}</dd>
                   </div>
                   <div className="settings-card">
                     <dt className="text-garage-400">WebSocket</dt>
-                    <dd className="mt-1 break-all text-garage-100">{wsUrl}</dd>
+                    <dd className="mt-1 break-all text-garage-100">{diagnosticWsUrl}</dd>
                   </div>
                   <div className="settings-card">
-                    <dt className="text-garage-400">Realtime</dt>
-                    <dd className={`mt-1 font-medium capitalize ${socketTone}`}>{socketState}</dd>
+                    <dt className="text-garage-400">LiveKit</dt>
+                    <dd className="mt-1 break-all text-garage-100">{diagnosticLiveKitUrl ?? "Server-provided"}</dd>
+                  </div>
+                </dl>
+
+                <dl className="grid gap-3 text-sm md:grid-cols-2">
+                  <div className="settings-card">
+                    <dt className="text-garage-400">App version</dt>
+                    <dd className="mt-1 text-garage-100">{appInfo?.version ?? "unknown"}</dd>
+                    <dd className="mt-1 text-xs text-garage-400">
+                      {appInfo ? `${appInfo.platform}/${appInfo.arch}${appInfo.packaged ? " packaged" : " dev"}` : navigator.platform}
+                    </dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Server version</dt>
+                    <dd className="mt-1 text-garage-100">{serverVersion ?? "unknown"}</dd>
+                  </div>
+                </dl>
+
+                <dl className="grid gap-3 text-sm md:grid-cols-3">
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Microphone</dt>
+                    <dd className="mt-1 capitalize text-garage-100">{permissionStatuses?.microphone ?? "unknown"}</dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Camera</dt>
+                    <dd className="mt-1 capitalize text-garage-100">{permissionStatuses?.camera ?? "unknown"}</dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Screen recording</dt>
+                    <dd className="mt-1 capitalize text-garage-100">{permissionStatuses?.screen ?? "unknown"}</dd>
                   </div>
                 </dl>
               </div>

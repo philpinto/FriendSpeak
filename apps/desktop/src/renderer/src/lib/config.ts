@@ -23,6 +23,10 @@ export function getActiveEndpointIndex() {
   return activeEndpointIndex;
 }
 
+export function getActiveEndpointLabel() {
+  return activeEndpointIndex === 0 ? "public" : "lan-fallback";
+}
+
 export function setActiveEndpointIndex(index: number) {
   activeEndpointIndex = index;
 }

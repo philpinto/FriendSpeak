@@ -147,6 +147,8 @@ curl -X POST http://localhost:4000/admin/invite-codes/<invite-code-id>/revoke \
 - Create and revoke invite codes from Settings > Admin.
 - Disable, enable, and reset a test user's password from Settings > Admin.
 - Confirm non-admin users do not see the Admin tab.
+- Open Settings > Connection and copy diagnostics.
+- Confirm copied diagnostics include endpoint, API/Socket.IO/LiveKit status, app/server version, platform, and media permissions.
 - Open Account settings and confirm the immutable friend code is visible.
 - Update account/display names and profile picture, then confirm the sidebar and roster update.
 - Change the password, log out, and confirm the new password signs in.
@@ -324,6 +326,7 @@ Implemented:
 - Immutable friend codes for account identity, with profile updates and password changes from desktop settings.
 - Invite-only registration with admin-created single-use or limited-use invite codes.
 - Settings admin tab for viewing users, online state, created/last-seen times, invite codes, user enable/disable, and temporary password reset.
+- Settings diagnostics panel with API, Socket.IO, LiveKit, endpoint, version, platform, and permission status plus copy diagnostics.
 - Tests for password auth, friend code formatting, message validation, LiveKit token generation, and API health.
 
 Known local verification note:

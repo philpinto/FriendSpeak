@@ -93,6 +93,13 @@ app.whenReady().then(() => {
     }));
   });
 
+  ipcMain.handle("app:info", () => ({
+    version: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    packaged: app.isPackaged
+  }));
+
   ipcMain.handle("media:statuses", () => mediaStatuses());
 
   ipcMain.handle("media:request-access", async (_event, mediaType: "camera" | "microphone") => {
