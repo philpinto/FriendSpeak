@@ -1,4 +1,4 @@
-import { API_URL } from "./config";
+import { API_URLS, orderedEndpointIndexes, setActiveEndpointIndex } from "./config";
 
 export class ApiError extends Error {
   constructor(
@@ -17,20 +17,38 @@ export async function apiRequest<T>(path: string, options: RequestInit & { token
     headers.set("Authorization", `Bearer ${options.token}`);
   }
 
-  const response = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers,
-    credentials: "include"
-  });
+  let lastNetworkError: unknown;
 
-  const text = await response.text();
-  const data = text ? JSON.parse(text) : undefined;
+  for (const endpointIndex of orderedEndpointIndexes()) {
+    const apiUrl = API_URLS[endpointIndex];
+    if (!apiUrl) continue;
 
-  if (!response.ok) {
-    throw new ApiError(data?.message ?? "Request failed", response.status);
+    try {
+      const response = await fetch(`${apiUrl}${path}`, {
+        ...options,
+        headers,
+        credentials: "include"
+      });
+
+      setActiveEndpointIndex(endpointIndex);
+
+      const text = await response.text();
+      const data = text ? JSON.parse(text) : undefined;
+
+      if (!response.ok) {
+        throw new ApiError(data?.message ?? "Request failed", response.status);
+      }
+
+      return data as T;
+    } catch (cause) {
+      if (cause instanceof ApiError) {
+        throw cause;
+      }
+      lastNetworkError = cause;
+    }
   }
 
-  return data as T;
+  throw lastNetworkError instanceof Error ? lastNetworkError : new Error("Unable to reach Camp server");
 }
 
 export function jsonBody(value: unknown) {

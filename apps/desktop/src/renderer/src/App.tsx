@@ -38,7 +38,7 @@ import type {
   PublicUser
 } from "@camp/shared";
 import { apiRequest, jsonBody } from "./lib/api";
-import { API_URL, WS_URL } from "./lib/config";
+import { API_URL, WS_URL, WS_URLS, getActiveLiveKitUrl, orderedEndpointIndexes, setActiveEndpointIndex } from "./lib/config";
 import { attachRoomListeners, collectParticipants, makeRoom, type MediaParticipant } from "./lib/livekit";
 
 type View =
@@ -237,65 +237,103 @@ export default function App() {
     if (!token) return;
 
     setSocketState("connecting");
-    const socket = io(WS_URL, {
-      transports: ["websocket"],
-      auth: { token }
-    });
+    let disposed = false;
+    let activeSocket: Socket | null = null;
 
-    socketRef.current = socket;
-    socket.on("connect", () => setSocketState("online"));
-    socket.on("disconnect", () => setSocketState("offline"));
-    socket.on("connect_error", (cause) => {
-      setSocketState("offline");
-      setError(cause.message);
-    });
+    const bindSocket = (socket: Socket, endpointIndex: number, attemptNext: () => void) => {
+      let connected = false;
 
-    socket.on("message:new", (message: ChatMessage) => {
-      setMessages((previous) => appendMessage(previous, message));
-    });
+      socket.on("connect", () => {
+        connected = true;
+        setActiveEndpointIndex(endpointIndex);
+        setSocketState("online");
+      });
+      socket.on("disconnect", () => setSocketState("offline"));
+      socket.on("connect_error", (cause) => {
+        setSocketState("offline");
+        if (!connected) {
+          socket.disconnect();
+          attemptNext();
+          return;
+        }
+        setError(cause.message);
+      });
 
-    socket.on("dm:new", (message: ChatMessage) => {
-      setMessages((previous) => appendMessage(previous, message));
-      void refreshDms(token, setDmThreads);
-    });
+      socket.on("message:new", (message: ChatMessage) => {
+        setMessages((previous) => appendMessage(previous, message));
+      });
 
-    socket.on("presence:changed", (presence: PresenceState) => {
-      setUsers((previous) =>
-        previous.map((user) =>
-          user.id === presence.userId
-            ? { ...user, status: presence.status, inVoice: presence.inVoice, inParty: presence.inParty }
-            : user
-        )
-      );
-    });
+      socket.on("dm:new", (message: ChatMessage) => {
+        setMessages((previous) => appendMessage(previous, message));
+        void refreshDms(token, setDmThreads);
+      });
 
-    socket.on("typing:changed", (event: { userId: string; isTyping: boolean }) => {
-      setTypingUserIds((previous) =>
-        event.isTyping
-          ? Array.from(new Set([...previous, event.userId]))
-          : previous.filter((userId) => userId !== event.userId)
-      );
-    });
+      socket.on("presence:changed", (presence: PresenceState) => {
+        setUsers((previous) =>
+          previous.map((user) =>
+            user.id === presence.userId
+              ? { ...user, status: presence.status, inVoice: presence.inVoice, inParty: presence.inParty }
+              : user
+          )
+        );
+      });
 
-    socket.on("party:created", (nextParty: PartySummary) => {
-      if (nextParty.participantIds.includes(currentUser?.id ?? "") || nextParty.invitedUserIds.includes(currentUser?.id ?? "")) {
-        setParty(nextParty);
-      }
-    });
+      socket.on("typing:changed", (event: { userId: string; isTyping: boolean }) => {
+        setTypingUserIds((previous) =>
+          event.isTyping
+            ? Array.from(new Set([...previous, event.userId]))
+            : previous.filter((userId) => userId !== event.userId)
+        );
+      });
 
-    socket.on("party:invited", (payload: { party: PartySummary; userId?: string; userIds?: string[] }) => {
-      const id = currentUser?.id;
-      if (id && (payload.userId === id || payload.userIds?.includes(id) || payload.party.invitedUserIds.includes(id))) {
-        setParty(payload.party);
-        setPartyPanelOpen(true);
-      }
-    });
+      socket.on("party:created", (nextParty: PartySummary) => {
+        if (nextParty.participantIds.includes(currentUser?.id ?? "") || nextParty.invitedUserIds.includes(currentUser?.id ?? "")) {
+          setParty(nextParty);
+        }
+      });
 
-    socket.on("party:joined", (payload: { party: PartySummary }) => setParty(payload.party));
-    socket.on("party:left", (payload: { party?: PartySummary | null }) => setParty(payload.party ?? null));
+      socket.on("party:invited", (payload: { party: PartySummary; userId?: string; userIds?: string[] }) => {
+        const id = currentUser?.id;
+        if (id && (payload.userId === id || payload.userIds?.includes(id) || payload.party.invitedUserIds.includes(id))) {
+          setParty(payload.party);
+          setPartyPanelOpen(true);
+        }
+      });
+
+      socket.on("party:joined", (payload: { party: PartySummary }) => setParty(payload.party));
+      socket.on("party:left", (payload: { party?: PartySummary | null }) => setParty(payload.party ?? null));
+    };
+
+    const endpointIndexes = orderedEndpointIndexes();
+    const connectAt = (attemptIndex: number) => {
+      if (disposed) return;
+      const endpointIndex = endpointIndexes[attemptIndex];
+      if (endpointIndex === undefined) return;
+      const wsUrl = WS_URLS[endpointIndex];
+      if (!wsUrl) return;
+
+      const socket = io(wsUrl, {
+        transports: ["websocket"],
+        auth: { token }
+      });
+
+      activeSocket = socket;
+      socketRef.current = socket;
+      bindSocket(socket, endpointIndex, () => {
+        if (disposed) return;
+        if (attemptIndex + 1 >= endpointIndexes.length) {
+          setError("Unable to connect to Camp realtime.");
+          return;
+        }
+        connectAt(attemptIndex + 1);
+      });
+    };
+
+    connectAt(0);
 
     return () => {
-      socket.disconnect();
+      disposed = true;
+      activeSocket?.disconnect();
       socketRef.current = null;
       setSocketState("offline");
     };
@@ -439,7 +477,7 @@ export default function App() {
     });
 
     const room = makeRoom();
-    await room.connect(response.url, response.token);
+    await room.connect(getActiveLiveKitUrl(response.url), response.token);
     let microphoneEnabled = false;
     try {
       const microphoneGranted = await requestNativeMediaAccess("microphone");

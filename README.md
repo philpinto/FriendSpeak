@@ -140,13 +140,21 @@ Before exposing the app outside your LAN, edit `.env`:
 JWT_SECRET=<long-random-secret>
 LIVEKIT_API_KEY=<long-random-key>
 LIVEKIT_API_SECRET=<long-random-secret>
-LIVEKIT_URL=wss://<your-domain-or-ip>
-VITE_API_URL=https://<your-domain-or-ip>
-VITE_WS_URL=wss://<your-domain-or-ip>
-VITE_LIVEKIT_URL=wss://<your-domain-or-ip>
+LIVEKIT_URL=ws://<public-ip>:7880
+LIVEKIT_NODE_IP=<public-ip>
+VITE_API_URL=http://<public-ip>:4000
+VITE_WS_URL=ws://<public-ip>:4000
+VITE_LIVEKIT_URL=ws://<public-ip>:7880
 SEED_ADMIN_USERNAME=<admin-name>
 SEED_ADMIN_PASSWORD=<strong-password>
 ```
+
+Forward these router ports to the Linux host:
+
+- `4000/tcp` for the Camp API and Socket.IO realtime connection.
+- `7880/tcp` for LiveKit signaling.
+- `7881/tcp` for LiveKit TCP fallback.
+- `7882/udp` for LiveKit media.
 
 Then build desktop installers from a development machine:
 
@@ -159,6 +167,18 @@ For LAN test builds, pass the server URLs when packaging so the desktop app conn
 
 ```bash
 VITE_API_URL=http://192.168.1.169:4000 VITE_WS_URL=ws://192.168.1.169:4000 pnpm --filter @camp/desktop package:mac
+```
+
+For a build that works both away from home and on a home router without NAT loopback, pass public URLs first and LAN URLs as fallbacks:
+
+```bash
+VITE_API_URL=http://<public-ip>:4000 \
+VITE_WS_URL=ws://<public-ip>:4000 \
+VITE_LIVEKIT_URL=ws://<public-ip>:7880 \
+VITE_API_FALLBACK_URL=http://192.168.1.169:4000 \
+VITE_WS_FALLBACK_URL=ws://192.168.1.169:4000 \
+VITE_LIVEKIT_FALLBACK_URL=ws://192.168.1.169:7880 \
+pnpm --filter @camp/desktop package:mac
 ```
 
 On macOS, Screen Recording permission is tied to the signed app bundle. If Camp is not listed in System Settings after clicking Share from the development Electron window, open the packaged `Camp.app`, click Share once, enable Camp under Privacy & Security > Screen & System Audio Recording, then restart Camp.
