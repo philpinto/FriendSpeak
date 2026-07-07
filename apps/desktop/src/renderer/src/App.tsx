@@ -15,6 +15,8 @@ import {
   ScreenShare,
   Send,
   Settings,
+  Eye,
+  EyeOff,
   UserPlus,
   Users,
   Volume2,
@@ -543,7 +545,9 @@ function AuthScreen(props: {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("password");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -551,6 +555,13 @@ function AuthScreen(props: {
     event.preventDefault();
     setBusy(true);
     setLocalError(null);
+
+    if (mode === "register" && password !== confirmPassword) {
+      setLocalError("Passwords do not match");
+      setBusy(false);
+      return;
+    }
+
     try {
       await props.onSubmit(mode, { username, password, displayName: displayName || username });
     } catch (cause) {
@@ -592,8 +603,34 @@ function AuthScreen(props: {
         ) : null}
         <label className="field-label">
           Password
-          <input className="field-input" type="password" value={password} onChange={(event) => setPassword(event.target.value)} />
+          <span className="password-field">
+            <input
+              className="field-input pr-11"
+              type={showPassword ? "text" : "password"}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+            <button
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              className="password-toggle"
+              type="button"
+              onClick={() => setShowPassword((value) => !value)}
+            >
+              {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+            </button>
+          </span>
         </label>
+        {mode === "register" ? (
+          <label className="field-label">
+            Confirm password
+            <input
+              className="field-input"
+              type={showPassword ? "text" : "password"}
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+            />
+          </label>
+        ) : null}
         {props.error || localError ? <p className="mb-4 rounded bg-signal-red/10 px-3 py-2 text-sm text-signal-red">{props.error || localError}</p> : null}
         <button className="btn-primary w-full justify-center" disabled={busy || props.loading}>
           {busy ? "Working..." : mode === "login" ? "Login" : "Create account"}

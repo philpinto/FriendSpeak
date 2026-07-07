@@ -67,6 +67,14 @@ button:disabled {
     @apply mt-2 h-11 w-full rounded border border-white/10 bg-garage-850 px-3 text-sm text-garage-50 outline-none transition placeholder:text-garage-400 focus:border-signal-blue/60 focus:ring-2 focus:ring-signal-blue/20;
   }
 
+  .password-field {
+    @apply relative block;
+  }
+
+  .password-toggle {
+    @apply absolute bottom-1.5 right-2 grid h-8 w-8 place-items-center rounded text-garage-300 transition hover:bg-white/[0.06] hover:text-garage-50 focus:outline-none focus:ring-2 focus:ring-signal-blue/30;
+  }
+
   .nav-row {
     @apply flex h-9 w-full items-center gap-2 rounded px-2 text-left text-sm font-medium text-garage-300 transition hover:bg-white/[0.06] hover:text-garage-50;
   }
