@@ -47,9 +47,15 @@ LIVEKIT_API_SECRET=secret
 LIVEKIT_URL=ws://localhost:7880
 LIVEKIT_NODE_IP=127.0.0.1
 SERVER_PORT=4000
-VITE_API_URL=http://localhost:4000
-VITE_WS_URL=ws://localhost:4000
-VITE_LIVEKIT_URL=ws://localhost:7880
+VITE_PUBLIC_API_URL=http://localhost:4000
+VITE_PUBLIC_WS_URL=ws://localhost:4000
+VITE_PUBLIC_LIVEKIT_URL=ws://localhost:7880
+VITE_LAN_API_URL=
+VITE_LAN_WS_URL=
+VITE_LAN_LIVEKIT_URL=
+CADDY_EMAIL=admin@example.com
+CAMP_API_HOST=api.camp.example.com
+CAMP_LIVEKIT_HOST=livekit.camp.example.com
 SEED_ADMIN_USERNAME=admin
 SEED_ADMIN_PASSWORD=password
 SEED_INITIAL_INVITE_CODE=
@@ -150,6 +156,35 @@ curl -X POST http://localhost:4000/admin/invite-codes/<invite-code-id>/revoke \
 - Toggle camera and confirm local/remote video tiles render.
 - Start screen share, choose a display or app window, and confirm the remote participant sees the 1080p shared track.
 
+## Domain And TLS Setup
+
+The recommended Beta deployment uses two public hostnames:
+
+```txt
+api.camp.yourdomain.com
+livekit.camp.yourdomain.com
+```
+
+Point both DNS records at the Linux server's public IP. Caddy uses `CAMP_API_HOST`, `CAMP_LIVEKIT_HOST`, and `CADDY_EMAIL` from `.env` to obtain TLS certificates and proxy HTTPS/WSS traffic.
+
+Build desktop clients with the public domain endpoints first:
+
+```env
+VITE_PUBLIC_API_URL=https://api.camp.yourdomain.com
+VITE_PUBLIC_WS_URL=wss://api.camp.yourdomain.com
+VITE_PUBLIC_LIVEKIT_URL=wss://livekit.camp.yourdomain.com
+```
+
+If the home router does not support NAT loopback, add LAN fallbacks for builds used at home:
+
+```env
+VITE_LAN_API_URL=http://<lan-ip>:4000
+VITE_LAN_WS_URL=ws://<lan-ip>:4000
+VITE_LAN_LIVEKIT_URL=ws://<lan-ip>:7880
+```
+
+The older `VITE_API_URL`, `VITE_WS_URL`, `VITE_LIVEKIT_URL`, `VITE_API_FALLBACK_URL`, `VITE_WS_FALLBACK_URL`, and `VITE_LIVEKIT_FALLBACK_URL` names remain supported as packaging aliases.
+
 ## Deployment Overview
 
 The MVP is intended to run on a Linux server with Docker Compose. Production deployment should use strong secrets, a TLS reverse proxy, and public hostnames for the API and LiveKit WebSocket endpoints.
@@ -185,11 +220,17 @@ Before exposing the app outside your LAN, edit `.env`:
 JWT_SECRET=<long-random-secret>
 LIVEKIT_API_KEY=<long-random-key>
 LIVEKIT_API_SECRET=<long-random-secret>
-LIVEKIT_URL=ws://<public-ip>:7880
+LIVEKIT_URL=wss://livekit.camp.yourdomain.com
 LIVEKIT_NODE_IP=<public-ip>
-VITE_API_URL=http://<public-ip>:4000
-VITE_WS_URL=ws://<public-ip>:4000
-VITE_LIVEKIT_URL=ws://<public-ip>:7880
+VITE_PUBLIC_API_URL=https://api.camp.yourdomain.com
+VITE_PUBLIC_WS_URL=wss://api.camp.yourdomain.com
+VITE_PUBLIC_LIVEKIT_URL=wss://livekit.camp.yourdomain.com
+VITE_LAN_API_URL=http://<lan-ip>:4000
+VITE_LAN_WS_URL=ws://<lan-ip>:4000
+VITE_LAN_LIVEKIT_URL=ws://<lan-ip>:7880
+CADDY_EMAIL=<admin-email>
+CAMP_API_HOST=api.camp.yourdomain.com
+CAMP_LIVEKIT_HOST=livekit.camp.yourdomain.com
 SEED_ADMIN_USERNAME=<admin-name>
 SEED_ADMIN_PASSWORD=<strong-password>
 SEED_INITIAL_INVITE_CODE=<optional-first-invite>
@@ -198,8 +239,9 @@ SEED_INITIAL_INVITE_MAX_USES=5
 
 Forward these router ports to the Linux host:
 
-- `4000/tcp` for the Camp API and Socket.IO realtime connection.
-- `7880/tcp` for LiveKit signaling.
+- `80/tcp` and `443/tcp` for Caddy-managed HTTP, HTTPS, and WSS.
+- `4000/tcp` for direct LAN fallback API and Socket.IO access.
+- `7880/tcp` for direct LAN fallback LiveKit signaling.
 - `7881/tcp` for LiveKit TCP fallback.
 - `7882/udp` for LiveKit media.
 
@@ -210,21 +252,24 @@ pnpm --filter @camp/desktop package:mac
 pnpm --filter @camp/desktop package:win
 ```
 
-For LAN test builds, pass the server URLs when packaging so the desktop app connects to the Linux host instead of localhost:
+For domain builds, pass the public URLs when packaging so the desktop app connects through Caddy:
 
 ```bash
-VITE_API_URL=http://192.168.1.169:4000 VITE_WS_URL=ws://192.168.1.169:4000 pnpm --filter @camp/desktop package:mac
+VITE_PUBLIC_API_URL=https://api.camp.yourdomain.com \
+VITE_PUBLIC_WS_URL=wss://api.camp.yourdomain.com \
+VITE_PUBLIC_LIVEKIT_URL=wss://livekit.camp.yourdomain.com \
+pnpm --filter @camp/desktop package:mac
 ```
 
 For a build that works both away from home and on a home router without NAT loopback, pass public URLs first and LAN URLs as fallbacks:
 
 ```bash
-VITE_API_URL=http://<public-ip>:4000 \
-VITE_WS_URL=ws://<public-ip>:4000 \
-VITE_LIVEKIT_URL=ws://<public-ip>:7880 \
-VITE_API_FALLBACK_URL=http://192.168.1.169:4000 \
-VITE_WS_FALLBACK_URL=ws://192.168.1.169:4000 \
-VITE_LIVEKIT_FALLBACK_URL=ws://192.168.1.169:7880 \
+VITE_PUBLIC_API_URL=https://api.camp.yourdomain.com \
+VITE_PUBLIC_WS_URL=wss://api.camp.yourdomain.com \
+VITE_PUBLIC_LIVEKIT_URL=wss://livekit.camp.yourdomain.com \
+VITE_LAN_API_URL=http://<lan-ip>:4000 \
+VITE_LAN_WS_URL=ws://<lan-ip>:4000 \
+VITE_LAN_LIVEKIT_URL=ws://<lan-ip>:7880 \
 pnpm --filter @camp/desktop package:mac
 ```
 

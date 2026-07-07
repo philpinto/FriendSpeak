@@ -1,17 +1,11 @@
-:80 {
-  handle /health {
-    reverse_proxy server:4000
-  }
+{
+  email {$CADDY_EMAIL}
+}
 
-  handle /socket.io/* {
-    reverse_proxy server:4000
-  }
+{$CAMP_API_HOST} {
+  reverse_proxy server:4000
+}
 
-  handle /api/* {
-    reverse_proxy server:4000
-  }
-
-  handle {
-    reverse_proxy server:4000
-  }
+{$CAMP_LIVEKIT_HOST} {
+  reverse_proxy livekit:7880
 }

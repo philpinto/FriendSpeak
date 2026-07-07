@@ -67,6 +67,10 @@ services:
     depends_on:
       - server
       - livekit
+    environment:
+      CADDY_EMAIL: ${CADDY_EMAIL:-admin@example.com}
+      CAMP_API_HOST: ${CAMP_API_HOST:-api.camp.example.com}
+      CAMP_LIVEKIT_HOST: ${CAMP_LIVEKIT_HOST:-livekit.camp.example.com}
     ports:
       - "80:80"
       - "443:443"
