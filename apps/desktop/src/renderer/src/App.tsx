@@ -114,6 +114,29 @@ async function requestNativeMediaAccess(mediaType: "camera" | "microphone") {
   return result?.granted ?? true;
 }
 
+async function primeMediaPermission(kind: "camera" | "microphone") {
+  if (!navigator.mediaDevices?.getUserMedia) return;
+
+  let stream: MediaStream | null = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(
+      kind === "camera" ? { audio: false, video: true } : { audio: true, video: false }
+    );
+    logMedia("permission media prime completed", {
+      kind,
+      audioTracks: stream.getAudioTracks().length,
+      videoTracks: stream.getVideoTracks().length
+    });
+  } catch (error) {
+    logMedia("permission media prime failed", {
+      kind,
+      error: captureErrorDetails(error)
+    });
+  } finally {
+    stream?.getTracks().forEach((track) => track.stop());
+  }
+}
+
 function videoElementDetails(element: HTMLVideoElement) {
   return {
     paused: element.paused,
@@ -1718,6 +1741,7 @@ function SettingsPanel({
     try {
       if (kind === "camera" || kind === "microphone") {
         await window.garageNetDesktop?.requestMediaAccess(kind);
+        await primeMediaPermission(kind);
       }
       if (kind === "screen") {
         await window.garageNetDesktop?.getDesktopSources().catch(() => []);
