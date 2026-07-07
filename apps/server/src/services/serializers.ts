@@ -7,6 +7,7 @@ export function toPublicUser(user: User, presence?: { status?: "online" | "offli
     id: user.id,
     username: user.username,
     friendCode: formatFriendCode(user.friendCode),
+    admin: user.admin,
     displayName: user.displayName,
     avatarUrl: user.avatarUrl,
     status: presence?.status ?? "offline",

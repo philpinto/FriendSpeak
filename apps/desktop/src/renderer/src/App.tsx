@@ -373,7 +373,7 @@ export default function App() {
     return attachRoomListeners(activeRoom, onChange);
   }, [activeRoom]);
 
-  async function handleAuth(mode: "login" | "register", payload: { username: string; password: string; displayName?: string }) {
+  async function handleAuth(mode: "login" | "register", payload: { username: string; password: string; displayName?: string; inviteCode?: string }) {
     setError(null);
     const result = await apiRequest<AuthResponse>(`/auth/${mode}`, {
       method: "POST",
@@ -835,13 +835,14 @@ export default function App() {
 function AuthScreen(props: {
   error: string | null;
   loading: boolean;
-  onSubmit: (mode: "login" | "register", payload: { username: string; password: string; displayName?: string }) => Promise<void>;
+  onSubmit: (mode: "login" | "register", payload: { username: string; password: string; displayName?: string; inviteCode?: string }) => Promise<void>;
 }) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("password");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -857,8 +858,19 @@ function AuthScreen(props: {
       return;
     }
 
+    if (mode === "register" && !inviteCode.trim()) {
+      setLocalError("Invite code is required");
+      setBusy(false);
+      return;
+    }
+
     try {
-      await props.onSubmit(mode, { username, password, displayName: displayName || username });
+      await props.onSubmit(mode, {
+        username,
+        password,
+        displayName: displayName || username,
+        inviteCode: mode === "register" ? inviteCode : undefined
+      });
     } catch (cause) {
       setLocalError(cause instanceof Error ? cause.message : "Authentication failed");
     } finally {
@@ -894,6 +906,17 @@ function AuthScreen(props: {
           <label className="field-label">
             Display name
             <input className="field-input" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+          </label>
+        ) : null}
+        {mode === "register" ? (
+          <label className="field-label">
+            Invite code
+            <input
+              className="field-input font-mono uppercase"
+              value={inviteCode}
+              onChange={(event) => setInviteCode(event.target.value.toUpperCase())}
+              autoCapitalize="characters"
+            />
           </label>
         ) : null}
         <label className="field-label">

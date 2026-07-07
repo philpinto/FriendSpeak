@@ -1,4 +1,4 @@
-# Codex Build Prompt: Private Friends Voice Chat App
+# Camp Build Prompt: Private Friends Voice Chat App
 
 ## Project Summary
 
@@ -101,9 +101,9 @@ Build for a trusted group of about 10 friends.
 
 ---
 
-## Preferred Codex-Friendly Tech Stack
+## Preferred Developer-Friendly Tech Stack
 
-Use a stack that is easy for Codex to inspect, modify, and iterate on.
+Use a stack that is easy to inspect, modify, and iterate on.
 
 ### Desktop App
 
@@ -118,7 +118,7 @@ Use:
 Reasons:
 - Electron has strong desktop support for macOS and Windows.
 - Electron is practical for WebRTC, screen capture, notifications, and desktop permissions.
-- React/TypeScript is easy to iterate on with Codex.
+- React/TypeScript is easy to iterate on.
 - Vite keeps development fast.
 - Tailwind makes quick UI layout easier.
 

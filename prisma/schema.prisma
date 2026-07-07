@@ -11,25 +11,28 @@ model User {
   id           String   @id @default(cuid())
   username     String   @unique
   friendCode   Int      @unique @default(autoincrement())
+  admin        Boolean  @default(false)
   displayName  String?
   passwordHash String
   avatarUrl    String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  memberships   ServerMember[]
-  messages      Message[]
-  dmMemberships DmParticipant[]
-  refreshTokens RefreshToken[]
+  memberships        ServerMember[]
+  messages           Message[]
+  dmMemberships      DmParticipant[]
+  refreshTokens      RefreshToken[]
+  inviteCodesCreated InviteCode[]       @relation("InviteCodesCreated")
+  inviteRedemptions  InviteRedemption[]
 }
 
 model RefreshToken {
-  id        String   @id @default(cuid())
-  tokenHash String   @unique
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
   userId    String
   expiresAt DateTime
   revokedAt DateTime?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -108,4 +111,35 @@ model DmParticipant {
 
   @@unique([userId, dmThreadId])
   @@index([dmThreadId])
+}
+
+model InviteCode {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  createdById String?
+  maxUses     Int       @default(1)
+  uses        Int       @default(0)
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  createdBy   User?              @relation("InviteCodesCreated", fields: [createdById], references: [id], onDelete: SetNull)
+  redemptions InviteRedemption[]
+
+  @@index([createdById])
+  @@index([expiresAt])
+  @@index([revokedAt])
+}
+
+model InviteRedemption {
+  id           String   @id @default(cuid())
+  inviteCodeId String
+  userId       String
+  redeemedAt   DateTime @default(now())
+
+  inviteCode InviteCode @relation(fields: [inviteCodeId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([inviteCodeId, userId])
+  @@index([userId])
 }

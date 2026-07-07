@@ -52,6 +52,8 @@ VITE_WS_URL=ws://localhost:4000
 VITE_LIVEKIT_URL=ws://localhost:7880
 SEED_ADMIN_USERNAME=admin
 SEED_ADMIN_PASSWORD=password
+SEED_INITIAL_INVITE_CODE=
+SEED_INITIAL_INVITE_MAX_USES=5
 ```
 
 ## Local Development
@@ -86,12 +88,55 @@ pnpm test
 The seed script creates one default server, text/voice channels, an admin user, and two test friends.
 
 - Admin username/password come from `SEED_ADMIN_USERNAME` and `SEED_ADMIN_PASSWORD`.
+- The seeded admin account is marked `admin: true`.
+- Any existing account with username/display name `torqued`, or friend code `#0001`, is also marked `admin: true`.
+- Set `SEED_INITIAL_INVITE_CODE` to create or update an initial invite code during seeding.
+- `SEED_INITIAL_INVITE_MAX_USES` controls that seeded invite's usage limit and defaults to `5` in `.env.example`.
 - Test users default to `mira/password` and `sam/password` unless changed in the seed script.
+
+## Invite-Only Registration
+
+New account registration requires an invite code. Existing users can still log in normally.
+
+Admins can create invite codes through the API until the in-app admin screen is added:
+
+```bash
+curl -X POST http://localhost:4000/admin/invite-codes \
+  -H "Authorization: Bearer <admin-access-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"maxUses": 1}'
+```
+
+Optional fields:
+
+```json
+{
+  "code": "CAMP-FRIEND",
+  "maxUses": 5,
+  "expiresAt": "2026-08-01T00:00:00.000Z"
+}
+```
+
+List active and historical invite codes:
+
+```bash
+curl http://localhost:4000/admin/invite-codes \
+  -H "Authorization: Bearer <admin-access-token>"
+```
+
+Revoke an invite code:
+
+```bash
+curl -X POST http://localhost:4000/admin/invite-codes/<invite-code-id>/revoke \
+  -H "Authorization: Bearer <admin-access-token>"
+```
 
 ## Manual QA Checklist
 
 - Log in as the seeded admin user.
-- Register a new user and confirm the session persists after restart.
+- Create an invite code as an admin.
+- Register a new user with the invite code and confirm the session persists after restart.
+- Confirm registration fails with missing, invalid, expired, and exhausted invite codes.
 - Open Account settings and confirm the immutable friend code is visible.
 - Update account/display names and profile picture, then confirm the sidebar and roster update.
 - Change the password, log out, and confirm the new password signs in.
@@ -147,6 +192,8 @@ VITE_WS_URL=ws://<public-ip>:4000
 VITE_LIVEKIT_URL=ws://<public-ip>:7880
 SEED_ADMIN_USERNAME=<admin-name>
 SEED_ADMIN_PASSWORD=<strong-password>
+SEED_INITIAL_INVITE_CODE=<optional-first-invite>
+SEED_INITIAL_INVITE_MAX_USES=5
 ```
 
 Forward these router ports to the Linux host:
@@ -188,11 +235,12 @@ On macOS, Screen Recording permission is tied to the signed app bundle. If Camp 
 Implemented:
 
 - Fastify API with local username/password auth, JWT cookie/bearer sessions, protected routes, and logout.
-- Prisma/PostgreSQL schema, initial migration, and seed script for the default Camp server, channels, admin, and test users.
+- Prisma/PostgreSQL schema, migrations, invite-code tables, and seed script for the default Camp server, channels, admin, optional initial invite, and test users.
 - Socket.IO realtime messaging, typing, presence, party invitations, and voice/party state events.
 - LiveKit token endpoint with room access validation for voice channels, parties, and DM calls.
 - Electron + React desktop client with login/register, persistent token storage, channel list, text messages, DMs, presence, voice channel join/leave, mute/deafen, party modal, account settings, profile pictures, device settings, camera preview, mic level meter, camera toggle, and 1080p display/window screen share.
 - Immutable friend codes for account identity, with profile updates and password changes from desktop settings.
+- Invite-only registration with admin-created single-use or limited-use invite codes.
 - Tests for password auth, friend code formatting, message validation, LiveKit token generation, and API health.
 
 Known local verification note:
