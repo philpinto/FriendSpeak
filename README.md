@@ -275,6 +275,39 @@ pnpm --filter @camp/desktop package:mac
 
 On macOS, Screen Recording permission is tied to the signed app bundle. If Camp is not listed in System Settings after clicking Share from the development Electron window, open the packaged `Camp.app`, click Share once, enable Camp under Privacy & Security > Screen & System Audio Recording, then restart Camp.
 
+## Desktop Release Flow
+
+The desktop app version comes from `apps/desktop/package.json`. Bump that version before tagging a friend-distribution build:
+
+```bash
+pnpm --filter @camp/desktop version 0.1.1 --no-git-tag-version
+git commit -am "Bump desktop version to 0.1.1"
+git tag v0.1.1
+git push origin beta-0-1-hardening --tags
+```
+
+GitHub Actions workflow `.github/workflows/desktop-release.yml` builds:
+
+- macOS installer artifacts on `macos-14`.
+- Windows NSIS installer artifacts on `windows-2022`.
+
+The workflow runs automatically for `v*` tags and can also be started manually from GitHub Actions. Manual runs can upload build artifacts only, or create/update a draft GitHub Release when `create_release` is checked.
+
+Set these GitHub repository variables before producing friend builds:
+
+```txt
+CAMP_PUBLIC_API_URL=https://api.camp.yourdomain.com
+CAMP_PUBLIC_WS_URL=wss://api.camp.yourdomain.com
+CAMP_PUBLIC_LIVEKIT_URL=wss://livekit.camp.yourdomain.com
+CAMP_LAN_API_URL=http://<lan-ip>:4000
+CAMP_LAN_WS_URL=ws://<lan-ip>:4000
+CAMP_LAN_LIVEKIT_URL=ws://<lan-ip>:7880
+```
+
+LAN variables can be left blank when NAT loopback works or the build is only for off-network testing.
+
+Full auto-update is not wired yet. Beta 0.1 uses GitHub Release artifacts first; the remaining auto-update work is to add an updater client, sign/notarize macOS builds, code-sign Windows builds, and publish update metadata from the release workflow.
+
 ## Current MVP Status
 
 Implemented:
