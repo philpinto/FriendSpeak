@@ -271,11 +271,27 @@ button:disabled {
     @apply border-signal-green/60 shadow-[0_0_0_2px_rgba(69,212,131,0.16)];
   }
 
+  .video-tile-focus {
+    @apply aspect-video;
+  }
+
   .video-tile video {
     @apply h-full w-full object-cover;
   }
 
   .video-label {
     @apply absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] truncate rounded bg-black/45 px-1.5 py-0.5 text-[11px] font-medium text-white;
+  }
+
+  .speaking-label {
+    @apply absolute right-1 top-1 rounded bg-signal-green/90 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-garage-950;
+  }
+
+  .volume-control {
+    @apply absolute bottom-1 right-1 hidden max-w-[46%] items-center gap-1 rounded bg-black/45 px-1.5 py-1 text-white md:flex;
+  }
+
+  .volume-control input {
+    @apply h-1 w-16 accent-signal-blue;
   }
 }

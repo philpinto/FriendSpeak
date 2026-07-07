@@ -381,7 +381,13 @@ export default function App() {
       return;
     }
 
-    const onChange = () => setMediaParticipants(collectParticipants(activeRoom));
+    const onChange = () => {
+      const nextParticipants = collectParticipants(activeRoom);
+      setMediaParticipants(nextParticipants);
+      const localParticipant = nextParticipants.find((participant) => participant.isLocal);
+      setCameraOn(Boolean(localParticipant?.cameraTrackSid));
+      setScreenShareOn(Boolean(localParticipant?.screenTrackSid));
+    };
     onChange();
     return attachRoomListeners(activeRoom, onChange);
   }, [activeRoom]);
@@ -523,6 +529,11 @@ export default function App() {
 
   async function leaveRoom() {
     if (activeRoom) {
+      await Promise.allSettled([
+        activeRoom.localParticipant.setCameraEnabled(false),
+        activeRoom.localParticipant.setScreenShareEnabled(false),
+        activeRoom.localParticipant.setMicrophoneEnabled(false)
+      ]);
       activeRoom.disconnect();
     }
     setActiveRoom(null);
@@ -1150,23 +1161,35 @@ function MediaPanel({
     );
   }
 
+  const focusedShare = participants.find((participant) => participant.screenTrackSid);
+  const secondaryParticipants = focusedShare ? participants.filter((participant) => participant.id !== focusedShare.id) : participants;
+
   return (
     <div className="border-t border-white/[0.08] p-4">
       <PanelTitle icon={<MonitorUp size={16} />} label="Media" />
-      <p className="mt-1 truncate text-xs text-garage-400">{roomName}</p>
+      <p className="mt-1 truncate text-xs text-garage-400">
+        {roomName} · {participants.length} connected
+      </p>
+
+      {focusedShare ? (
+        <div className="mt-3">
+          <VideoTile participant={focusedShare} deafened={deafened} focus />
+        </div>
+      ) : null}
+
       <div className="mt-3 grid grid-cols-2 gap-2">
-        {participants.map((participant) => (
+        {secondaryParticipants.map((participant) => (
           <VideoTile key={participant.id} participant={participant} deafened={deafened} />
         ))}
       </div>
       <div className="mt-3 grid grid-cols-3 gap-2">
         <button className={cameraOn ? "media-button active" : "media-button"} onClick={onCamera}>
           <Camera size={16} />
-          Camera
+          {cameraOn ? "Camera on" : "Camera"}
         </button>
         <button className={screenShareOn ? "media-button active" : "media-button"} disabled={shareLoading} onClick={onScreenShare}>
           <ScreenShare size={16} />
-          {shareLoading ? "Loading" : "Share"}
+          {shareLoading ? "Loading" : screenShareOn ? "Stop share" : "Share"}
         </button>
         <button className="media-button danger" onClick={onLeave}>
           <PhoneOff size={16} />
@@ -1177,10 +1200,11 @@ function MediaPanel({
   );
 }
 
-function VideoTile({ participant, deafened }: { participant: MediaParticipant; deafened: boolean }) {
+function VideoTile({ participant, deafened, focus = false }: { participant: MediaParticipant; deafened: boolean; focus?: boolean }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [speakerDeviceId, setSpeakerDeviceId] = useState(() => preferredDevice(speakerDeviceStorageKey) ?? "");
+  const [volume, setVolume] = useState(100);
   const trackSid = participant.screenTrackSid ?? participant.cameraTrackSid;
 
   useEffect(() => {
@@ -1237,9 +1261,12 @@ function VideoTile({ participant, deafened }: { participant: MediaParticipant; d
   useEffect(() => {
     const element = audioRef.current;
     if (!element || participant.isLocal) return;
-    const publication = getPublications(participant.participant).find((item) => item.kind === Track.Kind.Audio);
+    const publication = getPublications(participant.participant).find((item) =>
+      participant.audioTrackSid ? item.trackSid === participant.audioTrackSid : item.kind === Track.Kind.Audio
+    );
     publication?.audioTrack?.attach(element);
     element.muted = deafened;
+    element.volume = volume / 100;
     const output = element as HTMLAudioElement & { setSinkId?: (sinkId: string) => Promise<void> };
     if (speakerDeviceId && output.setSinkId) {
       void output.setSinkId(speakerDeviceId).catch(() => undefined);
@@ -1248,7 +1275,7 @@ function VideoTile({ participant, deafened }: { participant: MediaParticipant; d
     return () => {
       publication?.audioTrack?.detach(element);
     };
-  }, [deafened, participant.isLocal, participant.participant, speakerDeviceId]);
+  }, [deafened, participant.audioTrackSid, participant.isLocal, participant.participant, speakerDeviceId, volume]);
 
   useEffect(() => {
     const updateSpeaker = () => setSpeakerDeviceId(preferredDevice(speakerDeviceStorageKey) ?? "");
@@ -1257,10 +1284,20 @@ function VideoTile({ participant, deafened }: { participant: MediaParticipant; d
   }, []);
 
   return (
-    <div className={participant.isSpeaking ? "video-tile speaking" : "video-tile"}>
+    <div className={`${participant.isSpeaking ? "video-tile speaking" : "video-tile"} ${focus ? "video-tile-focus" : ""}`}>
       {trackSid ? <video ref={videoRef} autoPlay playsInline muted={participant.isLocal} /> : <UserAvatar user={{ username: participant.name, displayName: participant.name, avatarUrl: null, status: "online" }} size="lg" />}
       {!participant.isLocal ? <audio ref={audioRef} autoPlay /> : null}
-      <span className="video-label">{participant.isLocal ? "You" : participant.name}</span>
+      <span className="video-label">
+        {participant.isLocal ? "You" : participant.name}
+        {participant.screenTrackSid ? " · screen" : participant.cameraTrackSid ? " · camera" : ""}
+      </span>
+      {participant.isSpeaking ? <span className="speaking-label">Speaking</span> : null}
+      {!participant.isLocal ? (
+        <label className="volume-control">
+          <Volume2 size={12} />
+          <input type="range" min={0} max={100} value={volume} onChange={(event) => setVolume(Number(event.target.value))} />
+        </label>
+      ) : null}
     </div>
   );
 }

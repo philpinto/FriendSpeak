@@ -8,6 +8,7 @@ export interface MediaParticipant {
   isSpeaking: boolean;
   cameraTrackSid?: string;
   screenTrackSid?: string;
+  audioTrackSid?: string;
   participant: LocalParticipant | RemoteParticipant;
 }
 
@@ -28,11 +29,13 @@ export function collectParticipants(room: Room): MediaParticipant[] {
       isSpeaking: local.isSpeaking,
       cameraTrackSid: findVideoTrackSid(local.trackPublications, Track.Source.Camera),
       screenTrackSid: findVideoTrackSid(local.trackPublications, Track.Source.ScreenShare),
+      audioTrackSid: findAudioTrackSid(local.trackPublications),
       participant: local
     }
   ];
 
   for (const participant of room.remoteParticipants.values()) {
+    if (participants.some((existing) => existing.id === participant.identity)) continue;
     participants.push({
       id: participant.identity,
       name: participant.name || participant.identity,
@@ -40,6 +43,7 @@ export function collectParticipants(room: Room): MediaParticipant[] {
       isSpeaking: participant.isSpeaking,
       cameraTrackSid: findVideoTrackSid(participant.trackPublications, Track.Source.Camera),
       screenTrackSid: findVideoTrackSid(participant.trackPublications, Track.Source.ScreenShare),
+      audioTrackSid: findAudioTrackSid(participant.trackPublications),
       participant
     });
   }
@@ -58,7 +62,8 @@ export function attachRoomListeners(room: Room, onChange: () => void) {
     RoomEvent.LocalTrackPublished,
     RoomEvent.LocalTrackUnpublished,
     RoomEvent.ActiveSpeakersChanged,
-    RoomEvent.ConnectionStateChanged
+    RoomEvent.ConnectionStateChanged,
+    RoomEvent.Disconnected
   ];
 
   for (const event of events) {
@@ -70,6 +75,16 @@ export function attachRoomListeners(room: Room, onChange: () => void) {
       room.off(event, onChange);
     }
   };
+}
+
+function findAudioTrackSid(publications: Map<string, TrackPublication>) {
+  for (const publication of publications.values()) {
+    if (publication.kind === Track.Kind.Audio && publication.trackSid) {
+      return publication.trackSid;
+    }
+  }
+
+  return undefined;
 }
 
 function findVideoTrackSid(publications: Map<string, TrackPublication>, source: Track.Source) {

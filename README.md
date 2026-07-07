@@ -161,6 +161,9 @@ curl -X POST http://localhost:4000/admin/invite-codes/<invite-code-id>/revoke \
 - Create a party, invite another user, and join the party room.
 - Toggle camera and confirm local/remote video tiles render.
 - Start screen share, choose a display or app window, and confirm the remote participant sees the 1080p shared track.
+- Confirm screen share becomes the focused media tile and participant tiles do not duplicate.
+- Adjust a remote participant volume slider and confirm it affects that participant's audio.
+- Leave a room and confirm microphone, camera, and screen-share tracks stop.
 
 ## Domain And TLS Setup
 
@@ -327,6 +330,7 @@ Implemented:
 - Invite-only registration with admin-created single-use or limited-use invite codes.
 - Settings admin tab for viewing users, online state, created/last-seen times, invite codes, user enable/disable, and temporary password reset.
 - Settings diagnostics panel with API, Socket.IO, LiveKit, endpoint, version, platform, and permission status plus copy diagnostics.
+- Media room polish for screen-share focus, speaking indicators, remote participant volume controls, participant dedupe, and stricter local track cleanup on leave.
 - Tests for password auth, friend code formatting, message validation, LiveKit token generation, and API health.
 
 Known local verification note:
