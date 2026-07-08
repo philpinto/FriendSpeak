@@ -2,6 +2,10 @@ import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, session, shell
 import { join } from "node:path";
 
 app.setName("Camp");
+app.commandLine.appendSwitch(
+  "enable-features",
+  "MacLoopbackAudioForScreenShare,MacSckSystemAudioLoopbackOverride,PulseaudioLoopbackForScreenShare"
+);
 
 const isDev = !app.isPackaged;
 let selectedDesktopSourceId: string | null = null;
@@ -35,9 +39,9 @@ function mediaPermissionSettingsUrl(mediaType: "camera" | "microphone" | "screen
 
 function createMainWindow() {
   const win = new BrowserWindow({
-    width: 1280,
+    width: 1440,
     height: 820,
-    minWidth: 980,
+    minWidth: 1200,
     minHeight: 680,
     backgroundColor: "#0b1117",
     title: "Camp",
@@ -174,7 +178,7 @@ app.whenReady().then(() => {
     }
 
     mediaLog("display media request approved", { sourceId: selected.id, sourceName: selected.name });
-    callback({ video: selected });
+    callback({ video: selected, audio: "loopback" });
   }, { useSystemPicker: false });
 
   mediaLog("app ready", {

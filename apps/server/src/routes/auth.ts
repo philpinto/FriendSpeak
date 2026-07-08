@@ -119,11 +119,13 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         }
       });
       const accessToken = signAccessToken(app, user);
+      const publicUser = toPublicUser(user, app.presence?.get(authUser.id));
       setSessionCookie(reply, accessToken);
+      app.io.emit("user:updated", publicUser);
 
       return {
         accessToken,
-        user: toPublicUser(user, app.presence?.get(authUser.id))
+        user: publicUser
       };
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

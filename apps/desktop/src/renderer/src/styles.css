@@ -263,6 +263,22 @@ button:disabled {
     @apply border-signal-red/25 bg-signal-red/10 text-signal-red;
   }
 
+  .share-quality-button {
+    @apply h-8 flex-1 rounded px-2 text-xs font-semibold text-garage-300 transition hover:bg-white/[0.06] hover:text-garage-50 focus:outline-none focus:ring-2 focus:ring-signal-blue/30;
+  }
+
+  .share-quality-button.active {
+    @apply bg-signal-blue/[0.14] text-signal-blue;
+  }
+
+  .media-focus-stage {
+    @apply flex min-h-0 flex-1 flex-col bg-garage-950;
+  }
+
+  .media-focus-toolbar {
+    @apply flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] px-5;
+  }
+
   .video-tile {
     @apply relative grid aspect-video place-items-center overflow-hidden rounded border border-white/[0.08] bg-garage-850 text-garage-200;
   }
@@ -275,16 +291,28 @@ button:disabled {
     @apply aspect-video;
   }
 
+  .video-tile-stage {
+    @apply m-5 min-h-0 flex-1 rounded-md;
+  }
+
   .video-tile video {
     @apply h-full w-full object-cover;
+  }
+
+  .video-tile video.screen-video {
+    @apply object-contain;
   }
 
   .video-label {
     @apply absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] truncate rounded bg-black/45 px-1.5 py-0.5 text-[11px] font-medium text-white;
   }
 
+  .focus-label {
+    @apply absolute right-1 top-1 grid h-6 w-6 place-items-center rounded bg-black/45 text-white;
+  }
+
   .speaking-label {
-    @apply absolute right-1 top-1 rounded bg-signal-green/90 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-garage-950;
+    @apply absolute left-1 top-1 rounded bg-signal-green/90 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-garage-950;
   }
 
   .volume-control {

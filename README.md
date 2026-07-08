@@ -283,7 +283,7 @@ VITE_LAN_LIVEKIT_URL=ws://<lan-ip>:7880 \
 pnpm --filter @camp/desktop package:mac
 ```
 
-On macOS, Screen Recording permission is tied to the signed app bundle. If Camp is not listed in System Settings after clicking Share from the development Electron window, open the packaged `Camp.app`, click Share once, enable Camp under Privacy & Security > Screen & System Audio Recording, then restart Camp.
+On macOS, camera, microphone, and screen permissions are tied to the app bundle identity and launch path. Install the DMG build into `/Applications` before testing permissions; repeatedly launching unsigned copies from temporary folders can make macOS prompt again. If Camp is not listed in System Settings after clicking Share from the development Electron window, open the packaged `Camp.app`, click Share once, enable Camp under Privacy & Security > Screen & System Audio Recording, then restart Camp.
 
 ## Desktop Release Flow
 

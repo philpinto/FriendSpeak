@@ -8,6 +8,7 @@ import {
   Mic,
   MicOff,
   MonitorUp,
+  Maximize2,
   PhoneCall,
   PhoneOff,
   Plus,
@@ -82,7 +83,15 @@ const micDeviceStorageKey = "camp.settings.micDeviceId";
 const cameraDeviceStorageKey = "camp.settings.cameraDeviceId";
 const speakerDeviceStorageKey = "camp.settings.speakerDeviceId";
 const speakerDeviceChangeEvent = "camp:speaker-device-change";
-const avatarMaxBytes = 900_000;
+const avatarMaxSourceBytes = 10 * 1024 * 1024;
+const avatarTargetSize = 256;
+type ScreenShareQuality = "720p" | "1080p" | "1440p";
+
+const screenShareQualities: Record<ScreenShareQuality, { label: string; width: number; height: number; frameRate: number }> = {
+  "720p": { label: "720p", width: 1280, height: 720, frameRate: 30 },
+  "1080p": { label: "1080p", width: 1920, height: 1080, frameRate: 30 },
+  "1440p": { label: "1440p", width: 2560, height: 1440, frameRate: 30 }
+};
 
 function preferredDevice(key: string) {
   return localStorage.getItem(key) || undefined;
@@ -93,15 +102,34 @@ function preferredCaptureOptions(key: string) {
   return deviceId ? { deviceId: { exact: deviceId } } : undefined;
 }
 
-function screenShareOptions(source?: DesktopSourcePreview): ScreenShareCaptureOptions {
+function microphoneCaptureOptions() {
   return {
-    audio: false,
+    ...(preferredCaptureOptions(micDeviceStorageKey) ?? {}),
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true
+  };
+}
+
+function screenShareOptions(source: DesktopSourcePreview | undefined, quality: ScreenShareQuality): ScreenShareCaptureOptions {
+  const resolution = screenShareQualities[quality];
+  return {
+    audio: true,
     video: source ? { displaySurface: source.type === "display" ? "monitor" : "window" } : true,
-    resolution: { width: 1920, height: 1080, frameRate: 30 },
+    resolution: { width: resolution.width, height: resolution.height, frameRate: resolution.frameRate },
     selfBrowserSurface: "exclude",
     surfaceSwitching: "include",
     contentHint: "detail"
   };
+}
+
+async function ensureAudioPlayback(room: Room) {
+  try {
+    await room.startAudio();
+    logMedia("room audio playback started", { canPlaybackAudio: room.canPlaybackAudio });
+  } catch (error) {
+    logMedia("room audio playback start failed", { error: captureErrorDetails(error) });
+  }
 }
 
 function captureErrorDetails(cause: unknown) {
@@ -150,6 +178,45 @@ async function primeMediaPermission(kind: "camera" | "microphone") {
   }
 }
 
+async function fileToAvatarDataUrl(file: File) {
+  if (file.size > avatarMaxSourceBytes) {
+    throw new Error("Profile picture must be smaller than 10 MB");
+  }
+
+  const image = await loadImageFile(file);
+  const side = Math.min(image.naturalWidth, image.naturalHeight);
+  if (!side) {
+    throw new Error("Profile picture could not be decoded");
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = avatarTargetSize;
+  canvas.height = avatarTargetSize;
+  const context = canvas.getContext("2d");
+  if (!context) {
+    throw new Error("Profile picture could not be resized");
+  }
+
+  const sourceX = Math.floor((image.naturalWidth - side) / 2);
+  const sourceY = Math.floor((image.naturalHeight - side) / 2);
+  context.drawImage(image, sourceX, sourceY, side, side, 0, 0, avatarTargetSize, avatarTargetSize);
+  URL.revokeObjectURL(image.src);
+  return canvas.toDataURL("image/jpeg", 0.86);
+}
+
+function loadImageFile(file: File) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    const url = URL.createObjectURL(file);
+    image.onload = () => resolve(image);
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Profile picture could not be opened"));
+    };
+    image.src = url;
+  });
+}
+
 function videoElementDetails(element: HTMLVideoElement) {
   return {
     paused: element.paused,
@@ -195,6 +262,8 @@ export default function App() {
   const [sharePickerOpen, setSharePickerOpen] = useState(false);
   const [shareLoading, setShareLoading] = useState(false);
   const [sharePermissionBlocked, setSharePermissionBlocked] = useState(false);
+  const [shareQuality, setShareQuality] = useState<ScreenShareQuality>("1080p");
+  const [focusedMediaParticipantId, setFocusedMediaParticipantId] = useState<string | null>(null);
 
   useEffect(() => {
     logMedia("desktop bridge status", {
@@ -209,6 +278,10 @@ export default function App() {
   const selectedDm = view.kind === "dm" ? dmThreads.find((thread) => thread.id === view.threadId) : null;
   const onlineUsers = useMemo(() => users.filter((user) => user.status !== "offline"), [users]);
   const activeVoiceUsers = useMemo(() => users.filter((user) => user.inVoice || user.inParty), [users]);
+  const focusedMediaParticipant = useMemo(
+    () => mediaParticipants.find((participant) => participant.id === focusedMediaParticipantId && participant.screenTrackSid) ?? null,
+    [focusedMediaParticipantId, mediaParticipants]
+  );
 
   const loadBootstrap = useCallback(async () => {
     if (!token) return;
@@ -289,6 +362,10 @@ export default function App() {
               : user
           )
         );
+      });
+
+      socket.on("user:updated", (user: PublicUser) => {
+        applyUserUpdate(user);
       });
 
       socket.on("typing:changed", (event: { userId: string; isTyping: boolean }) => {
@@ -384,13 +461,17 @@ export default function App() {
     const onChange = () => {
       const nextParticipants = collectParticipants(activeRoom);
       setMediaParticipants(nextParticipants);
+      if (focusedMediaParticipantId && !nextParticipants.some((participant) => participant.id === focusedMediaParticipantId && participant.screenTrackSid)) {
+        setFocusedMediaParticipantId(null);
+      }
       const localParticipant = nextParticipants.find((participant) => participant.isLocal);
       setCameraOn(Boolean(localParticipant?.cameraTrackSid));
       setScreenShareOn(Boolean(localParticipant?.screenTrackSid));
+      void ensureAudioPlayback(activeRoom);
     };
     onChange();
     return attachRoomListeners(activeRoom, onChange);
-  }, [activeRoom]);
+  }, [activeRoom, focusedMediaParticipantId]);
 
   async function handleAuth(mode: "login" | "register", payload: { username: string; password: string; displayName?: string; inviteCode?: string }) {
     setError(null);
@@ -414,24 +495,25 @@ export default function App() {
     await leaveRoom();
   }
 
-  function updateCurrentUser(result: AuthResponse) {
-    localStorage.setItem(tokenStorageKey, result.accessToken);
-    setToken(result.accessToken);
-    setCurrentUser(result.user);
-    setUsers((previous) => previous.map((user) => (user.id === result.user.id ? result.user : user)));
+  function applyUserUpdate(user: PublicUser) {
+    setCurrentUser((previous) => (previous?.id === user.id ? user : previous));
+    setUsers((previous) => previous.map((existing) => (existing.id === user.id ? user : existing)));
     setMessages((previous) =>
-      previous.map((message) => (message.author.id === result.user.id ? { ...message, author: result.user } : message))
+      previous.map((message) => (message.author.id === user.id ? { ...message, author: user } : message))
     );
     setDmThreads((previous) =>
       previous.map((thread) => ({
         ...thread,
-        participants: thread.participants.map((user) => (user.id === result.user.id ? result.user : user)),
-        lastMessage:
-          thread.lastMessage?.author.id === result.user.id
-            ? { ...thread.lastMessage, author: result.user }
-            : thread.lastMessage
+        participants: thread.participants.map((participant) => (participant.id === user.id ? user : participant)),
+        lastMessage: thread.lastMessage?.author.id === user.id ? { ...thread.lastMessage, author: user } : thread.lastMessage
       }))
     );
+  }
+
+  function updateCurrentUser(result: AuthResponse) {
+    localStorage.setItem(tokenStorageKey, result.accessToken);
+    setToken(result.accessToken);
+    applyUserUpdate(result.user);
   }
 
   async function sendMessage() {
@@ -497,13 +579,14 @@ export default function App() {
 
     const room = makeRoom();
     await room.connect(getActiveLiveKitUrl(response.url), response.token);
+    await ensureAudioPlayback(room);
     let microphoneEnabled = false;
     try {
       const microphoneGranted = await requestNativeMediaAccess("microphone");
       if (!microphoneGranted) {
         throw new Error("Microphone permission was denied.");
       }
-      await room.localParticipant.setMicrophoneEnabled(true, preferredCaptureOptions(micDeviceStorageKey));
+      await room.localParticipant.setMicrophoneEnabled(true, microphoneCaptureOptions());
       microphoneEnabled = true;
     } catch (cause) {
       logMedia("microphone enable on join failed", {
@@ -555,7 +638,7 @@ export default function App() {
       return;
     }
     const nextMuted = !muted;
-    await activeRoom.localParticipant.setMicrophoneEnabled(!nextMuted);
+    await activeRoom.localParticipant.setMicrophoneEnabled(!nextMuted, microphoneCaptureOptions());
     setMuted(nextMuted);
   }
 
@@ -657,12 +740,12 @@ export default function App() {
         source: source ? { id: source.id, name: source.name, type: source.type } : null,
         statuses: await window.garageNetDesktop?.getMediaPermissionStatuses()
       });
-      await activeRoom.localParticipant.setScreenShareEnabled(true, screenShareOptions(source));
+      await activeRoom.localParticipant.setScreenShareEnabled(true, screenShareOptions(source, shareQuality));
       setScreenShareOn(true);
       setSharePickerOpen(false);
       setSharePermissionBlocked(false);
       setMediaParticipants(collectParticipants(activeRoom));
-      logMedia("screen share start completed", { sourceType: source?.type ?? "browser-default" });
+      logMedia("screen share start completed", { sourceType: source?.type ?? "browser-default", quality: shareQuality });
     } catch (cause) {
       logMedia("screen share start failed", {
         error: captureErrorDetails(cause),
@@ -788,8 +871,12 @@ export default function App() {
         <div className="flex min-h-0 flex-1">
           <section className="flex min-w-0 flex-1 flex-col">
             {error ? <div className="mx-5 mt-4 rounded border border-signal-red/30 bg-signal-red/10 px-3 py-2 text-sm text-signal-red">{error}</div> : null}
-            <MessageList messages={messages} typingUserIds={typingUserIds} users={users} currentUserId={currentUser.id} />
-            {view.kind === "settings" ? null : (
+            {focusedMediaParticipant ? (
+              <MediaFocusStage participant={focusedMediaParticipant} deafened={deafened} onClose={() => setFocusedMediaParticipantId(null)} />
+            ) : (
+              <MessageList messages={messages} typingUserIds={typingUserIds} users={users} currentUserId={currentUser.id} />
+            )}
+            {view.kind === "settings" || focusedMediaParticipant ? null : (
               <MessageComposer
                 draft={draft}
                 placeholder={view.kind === "channel" ? `Message #${selectedChannel?.name ?? "channel"}` : "Message DM"}
@@ -799,7 +886,7 @@ export default function App() {
             )}
           </section>
 
-          <aside className="hidden w-80 shrink-0 border-l border-white/[0.08] bg-garage-900/70 xl:flex xl:flex-col">
+          <aside className="flex w-80 shrink-0 flex-col border-l border-white/[0.08] bg-garage-900/70">
             <PresencePanel users={users} onlineUsers={onlineUsers} activeVoiceUsers={activeVoiceUsers} currentUserId={currentUser.id} onOpenDm={(id) => void openDm(id)} />
             <MediaPanel
               roomName={activeRoomName}
@@ -808,9 +895,12 @@ export default function App() {
               screenShareOn={screenShareOn}
               shareLoading={shareLoading}
               deafened={deafened}
+              shareQuality={shareQuality}
+              onShareQualityChange={setShareQuality}
               onCamera={() => void toggleCamera()}
               onScreenShare={() => void toggleScreenShare()}
               onLeave={() => void leaveRoom()}
+              onFocusParticipant={setFocusedMediaParticipantId}
             />
           </aside>
         </div>
@@ -829,6 +919,8 @@ export default function App() {
       {sharePickerOpen ? (
         <ShareSourcePanel
           sources={shareSources}
+          shareQuality={shareQuality}
+          onShareQualityChange={setShareQuality}
           onClose={() => setSharePickerOpen(false)}
           onSelect={(source) => void startScreenShare(source)}
         />
@@ -1138,9 +1230,12 @@ function MediaPanel({
   screenShareOn,
   shareLoading,
   deafened,
+  shareQuality,
+  onShareQualityChange,
   onCamera,
   onScreenShare,
-  onLeave
+  onLeave,
+  onFocusParticipant
 }: {
   roomName: string | null;
   participants: MediaParticipant[];
@@ -1148,9 +1243,12 @@ function MediaPanel({
   screenShareOn: boolean;
   shareLoading: boolean;
   deafened: boolean;
+  shareQuality: ScreenShareQuality;
+  onShareQualityChange: (quality: ScreenShareQuality) => void;
   onCamera: () => void;
   onScreenShare: () => void;
   onLeave: () => void;
+  onFocusParticipant: (participantId: string) => void;
 }) {
   if (!roomName) {
     return (
@@ -1173,13 +1271,35 @@ function MediaPanel({
 
       {focusedShare ? (
         <div className="mt-3">
-          <VideoTile participant={focusedShare} deafened={deafened} focus />
+          <VideoTile
+            participant={focusedShare}
+            deafened={deafened}
+            focus
+            onFocus={focusedShare.screenTrackSid ? () => onFocusParticipant(focusedShare.id) : undefined}
+          />
         </div>
       ) : null}
 
       <div className="mt-3 grid grid-cols-2 gap-2">
         {secondaryParticipants.map((participant) => (
-          <VideoTile key={participant.id} participant={participant} deafened={deafened} />
+          <VideoTile
+            key={participant.id}
+            participant={participant}
+            deafened={deafened}
+            onFocus={participant.screenTrackSid ? () => onFocusParticipant(participant.id) : undefined}
+          />
+        ))}
+      </div>
+      <div className="mt-3 flex items-center gap-1 rounded border border-white/[0.08] bg-garage-950/55 p-1" aria-label="Screen share quality">
+        {(Object.keys(screenShareQualities) as ScreenShareQuality[]).map((quality) => (
+          <button
+            key={quality}
+            className={shareQuality === quality ? "share-quality-button active" : "share-quality-button"}
+            type="button"
+            onClick={() => onShareQualityChange(quality)}
+          >
+            {screenShareQualities[quality].label}
+          </button>
         ))}
       </div>
       <div className="mt-3 grid grid-cols-3 gap-2">
@@ -1200,7 +1320,40 @@ function MediaPanel({
   );
 }
 
-function VideoTile({ participant, deafened, focus = false }: { participant: MediaParticipant; deafened: boolean; focus?: boolean }) {
+function MediaFocusStage({ participant, deafened, onClose }: { participant: MediaParticipant; deafened: boolean; onClose: () => void }) {
+  return (
+    <div className="media-focus-stage">
+      <div className="media-focus-toolbar">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-garage-100">
+            {participant.isLocal ? "Your screen" : `${participant.name}'s screen`}
+          </p>
+        </div>
+        <button className="btn-secondary" type="button" onClick={onClose}>
+          <X size={16} />
+          Close
+        </button>
+      </div>
+      <VideoTile participant={participant} deafened={deafened} focus stage playAudio={false} />
+    </div>
+  );
+}
+
+function VideoTile({
+  participant,
+  deafened,
+  focus = false,
+  stage = false,
+  playAudio = true,
+  onFocus
+}: {
+  participant: MediaParticipant;
+  deafened: boolean;
+  focus?: boolean;
+  stage?: boolean;
+  playAudio?: boolean;
+  onFocus?: () => void;
+}) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [speakerDeviceId, setSpeakerDeviceId] = useState(() => preferredDevice(speakerDeviceStorageKey) ?? "");
@@ -1260,22 +1413,42 @@ function VideoTile({ participant, deafened, focus = false }: { participant: Medi
 
   useEffect(() => {
     const element = audioRef.current;
-    if (!element || participant.isLocal) return;
+    if (!element || participant.isLocal || !playAudio) return;
     const publication = getPublications(participant.participant).find((item) =>
       participant.audioTrackSid ? item.trackSid === participant.audioTrackSid : item.kind === Track.Kind.Audio
     );
-    publication?.audioTrack?.attach(element);
+    const track = publication?.audioTrack;
+    if (!track) return;
+
     element.muted = deafened;
     element.volume = volume / 100;
+    element.autoplay = true;
     const output = element as HTMLAudioElement & { setSinkId?: (sinkId: string) => Promise<void> };
-    if (speakerDeviceId && output.setSinkId) {
-      void output.setSinkId(speakerDeviceId).catch(() => undefined);
-    }
+    const applySink = speakerDeviceId && output.setSinkId ? output.setSinkId(speakerDeviceId).catch(() => undefined) : Promise.resolve();
+    track.attach(element);
+    void applySink
+      .then(() => element.play())
+      .then(() => {
+        logMedia("remote audio play resolved", {
+          participant: participant.id,
+          trackSid: publication?.trackSid,
+          muted: element.muted,
+          volume: element.volume,
+          sink: speakerDeviceId ? "preferred" : "system-default"
+        });
+      })
+      .catch((error) => {
+        logMedia("remote audio play failed", {
+          participant: participant.id,
+          trackSid: publication?.trackSid,
+          error: captureErrorDetails(error)
+        });
+      });
 
     return () => {
-      publication?.audioTrack?.detach(element);
+      track.detach(element);
     };
-  }, [deafened, participant.audioTrackSid, participant.isLocal, participant.participant, speakerDeviceId, volume]);
+  }, [deafened, participant.audioTrackSid, participant.id, participant.isLocal, participant.participant, playAudio, speakerDeviceId, volume]);
 
   useEffect(() => {
     const updateSpeaker = () => setSpeakerDeviceId(preferredDevice(speakerDeviceStorageKey) ?? "");
@@ -1284,15 +1457,28 @@ function VideoTile({ participant, deafened, focus = false }: { participant: Medi
   }, []);
 
   return (
-    <div className={`${participant.isSpeaking ? "video-tile speaking" : "video-tile"} ${focus ? "video-tile-focus" : ""}`}>
-      {trackSid ? <video ref={videoRef} autoPlay playsInline muted={participant.isLocal} /> : <UserAvatar user={{ username: participant.name, displayName: participant.name, avatarUrl: null, status: "online" }} size="lg" />}
-      {!participant.isLocal ? <audio ref={audioRef} autoPlay /> : null}
+    <div
+      className={`${participant.isSpeaking ? "video-tile speaking" : "video-tile"} ${focus ? "video-tile-focus" : ""} ${stage ? "video-tile-stage" : ""}`}
+      onDoubleClick={onFocus}
+      title={onFocus ? "Double-click to focus screen share" : undefined}
+    >
+      {trackSid ? (
+        <video ref={videoRef} autoPlay playsInline muted={participant.isLocal} className={participant.screenTrackSid ? "screen-video" : ""} />
+      ) : (
+        <UserAvatar user={{ username: participant.name, displayName: participant.name, avatarUrl: null, status: "online" }} size="lg" />
+      )}
+      {!participant.isLocal && playAudio ? <audio ref={audioRef} autoPlay /> : null}
       <span className="video-label">
         {participant.isLocal ? "You" : participant.name}
         {participant.screenTrackSid ? " · screen" : participant.cameraTrackSid ? " · camera" : ""}
       </span>
+      {onFocus ? (
+        <span className="focus-label">
+          <Maximize2 size={11} />
+        </span>
+      ) : null}
       {participant.isSpeaking ? <span className="speaking-label">Speaking</span> : null}
-      {!participant.isLocal ? (
+      {!participant.isLocal && playAudio ? (
         <label className="volume-control">
           <Volume2 size={12} />
           <input type="range" min={0} max={100} value={volume} onChange={(event) => setVolume(Number(event.target.value))} />
@@ -1375,10 +1561,14 @@ function PartyPanel({
 
 function ShareSourcePanel({
   sources,
+  shareQuality,
+  onShareQualityChange,
   onClose,
   onSelect
 }: {
   sources: DesktopSourcePreview[];
+  shareQuality: ScreenShareQuality;
+  onShareQualityChange: (quality: ScreenShareQuality) => void;
   onClose: () => void;
   onSelect: (source: DesktopSourcePreview) => void;
 }) {
@@ -1394,7 +1584,6 @@ function ShareSourcePanel({
         <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] p-5">
           <div>
             <h2 className="text-xl font-semibold">Share</h2>
-            <p className="mt-1 text-sm text-garage-300">Choose a display or app window.</p>
           </div>
           <button className="settings-close" title="Close screen share" aria-label="Close screen share" onClick={onClose}>
             <X size={20} />
@@ -1423,6 +1612,19 @@ function ShareSourcePanel({
               App
               <span className="share-tab-count">{windows.length}</span>
             </button>
+          </div>
+
+          <div className="mt-4 flex items-center gap-1 rounded border border-white/[0.08] bg-garage-950/55 p-1" aria-label="Screen share quality">
+            {(Object.keys(screenShareQualities) as ScreenShareQuality[]).map((quality) => (
+              <button
+                key={quality}
+                className={shareQuality === quality ? "share-quality-button active" : "share-quality-button"}
+                type="button"
+                onClick={() => onShareQualityChange(quality)}
+              >
+                {screenShareQualities[quality].label}
+              </button>
+            ))}
           </div>
 
           <section className="mt-5" role="tabpanel">
@@ -1844,19 +2046,13 @@ function SettingsPanel({
       setProfileError("Profile picture must be an image");
       return;
     }
-    if (file.size > avatarMaxBytes) {
-      setProfileError("Profile picture must be smaller than 900 KB");
-      return;
+
+    try {
+      const dataUrl = await fileToAvatarDataUrl(file);
+      setAvatarUrl(dataUrl);
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : "Unable to read profile picture");
     }
-
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error("Unable to read profile picture"));
-      reader.readAsDataURL(file);
-    });
-
-    setAvatarUrl(dataUrl);
   }
 
   async function changePassword(event: React.FormEvent) {
@@ -2243,7 +2439,7 @@ function SettingsPanel({
                         <input
                           className="hidden"
                           type="file"
-                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          accept="image/*"
                           onChange={(event) => void handleAvatarFile(event.target.files?.[0] ?? null)}
                         />
                       </label>

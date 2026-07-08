@@ -59,9 +59,12 @@ export function attachRoomListeners(room: Room, onChange: () => void) {
     RoomEvent.TrackUnpublished,
     RoomEvent.TrackSubscribed,
     RoomEvent.TrackUnsubscribed,
+    RoomEvent.TrackMuted,
+    RoomEvent.TrackUnmuted,
     RoomEvent.LocalTrackPublished,
     RoomEvent.LocalTrackUnpublished,
     RoomEvent.ActiveSpeakersChanged,
+    RoomEvent.AudioPlaybackStatusChanged,
     RoomEvent.ConnectionStateChanged,
     RoomEvent.Disconnected
   ];
