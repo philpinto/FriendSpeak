@@ -30,15 +30,28 @@ import { io, type Socket } from "socket.io-client";
 import { Track } from "livekit-client";
 import type { Room, ScreenShareCaptureOptions, TrackPublication } from "livekit-client";
 import type {
+  AdminUserSummary,
   ChannelSummary,
   ChatMessage,
   DmThreadSummary,
+  InviteCodeSummary,
   PartySummary,
   PresenceState,
   PublicUser
 } from "@camp/shared";
 import { apiRequest, jsonBody } from "./lib/api";
-import { API_URL, WS_URL, WS_URLS, getActiveLiveKitUrl, orderedEndpointIndexes, setActiveEndpointIndex } from "./lib/config";
+import {
+  API_URL,
+  API_URLS,
+  LIVEKIT_URLS,
+  WS_URL,
+  WS_URLS,
+  getActiveEndpointIndex,
+  getActiveEndpointLabel,
+  getActiveLiveKitUrl,
+  orderedEndpointIndexes,
+  setActiveEndpointIndex
+} from "./lib/config";
 import { attachRoomListeners, collectParticipants, makeRoom, type MediaParticipant } from "./lib/livekit";
 
 type View =
@@ -150,7 +163,7 @@ function videoElementDetails(element: HTMLVideoElement) {
   };
 }
 
-type PermissionTab = "devices" | "permissions" | "connection" | "account";
+type PermissionTab = "devices" | "permissions" | "connection" | "account" | "admin";
 type PermissionKind = "camera" | "microphone" | "screen";
 
 export default function App() {
@@ -368,12 +381,18 @@ export default function App() {
       return;
     }
 
-    const onChange = () => setMediaParticipants(collectParticipants(activeRoom));
+    const onChange = () => {
+      const nextParticipants = collectParticipants(activeRoom);
+      setMediaParticipants(nextParticipants);
+      const localParticipant = nextParticipants.find((participant) => participant.isLocal);
+      setCameraOn(Boolean(localParticipant?.cameraTrackSid));
+      setScreenShareOn(Boolean(localParticipant?.screenTrackSid));
+    };
     onChange();
     return attachRoomListeners(activeRoom, onChange);
   }, [activeRoom]);
 
-  async function handleAuth(mode: "login" | "register", payload: { username: string; password: string; displayName?: string }) {
+  async function handleAuth(mode: "login" | "register", payload: { username: string; password: string; displayName?: string; inviteCode?: string }) {
     setError(null);
     const result = await apiRequest<AuthResponse>(`/auth/${mode}`, {
       method: "POST",
@@ -510,6 +529,11 @@ export default function App() {
 
   async function leaveRoom() {
     if (activeRoom) {
+      await Promise.allSettled([
+        activeRoom.localParticipant.setCameraEnabled(false),
+        activeRoom.localParticipant.setScreenShareEnabled(false),
+        activeRoom.localParticipant.setMicrophoneEnabled(false)
+      ]);
       activeRoom.disconnect();
     }
     setActiveRoom(null);
@@ -818,11 +842,13 @@ export default function App() {
 
       {settingsOpen ? (
         <SettingsPanel
-          apiUrl={API_URL}
-          wsUrl={WS_URL}
+          apiUrl={API_URLS[getActiveEndpointIndex()] ?? API_URL}
+          wsUrl={WS_URLS[getActiveEndpointIndex()] ?? WS_URL}
+          liveKitUrl={LIVEKIT_URLS[getActiveEndpointIndex()] ?? null}
           socketState={socketState}
           token={token}
           currentUser={currentUser}
+          liveKitStatus={activeRoom ? String(activeRoom.state) : "not connected"}
           onClose={() => setSettingsOpen(false)}
           onLogout={() => void logout()}
           onUserUpdated={updateCurrentUser}
@@ -835,13 +861,14 @@ export default function App() {
 function AuthScreen(props: {
   error: string | null;
   loading: boolean;
-  onSubmit: (mode: "login" | "register", payload: { username: string; password: string; displayName?: string }) => Promise<void>;
+  onSubmit: (mode: "login" | "register", payload: { username: string; password: string; displayName?: string; inviteCode?: string }) => Promise<void>;
 }) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("password");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -857,8 +884,19 @@ function AuthScreen(props: {
       return;
     }
 
+    if (mode === "register" && !inviteCode.trim()) {
+      setLocalError("Invite code is required");
+      setBusy(false);
+      return;
+    }
+
     try {
-      await props.onSubmit(mode, { username, password, displayName: displayName || username });
+      await props.onSubmit(mode, {
+        username,
+        password,
+        displayName: displayName || username,
+        inviteCode: mode === "register" ? inviteCode : undefined
+      });
     } catch (cause) {
       setLocalError(cause instanceof Error ? cause.message : "Authentication failed");
     } finally {
@@ -894,6 +932,17 @@ function AuthScreen(props: {
           <label className="field-label">
             Display name
             <input className="field-input" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+          </label>
+        ) : null}
+        {mode === "register" ? (
+          <label className="field-label">
+            Invite code
+            <input
+              className="field-input font-mono uppercase"
+              value={inviteCode}
+              onChange={(event) => setInviteCode(event.target.value.toUpperCase())}
+              autoCapitalize="characters"
+            />
           </label>
         ) : null}
         <label className="field-label">
@@ -1112,23 +1161,35 @@ function MediaPanel({
     );
   }
 
+  const focusedShare = participants.find((participant) => participant.screenTrackSid);
+  const secondaryParticipants = focusedShare ? participants.filter((participant) => participant.id !== focusedShare.id) : participants;
+
   return (
     <div className="border-t border-white/[0.08] p-4">
       <PanelTitle icon={<MonitorUp size={16} />} label="Media" />
-      <p className="mt-1 truncate text-xs text-garage-400">{roomName}</p>
+      <p className="mt-1 truncate text-xs text-garage-400">
+        {roomName} · {participants.length} connected
+      </p>
+
+      {focusedShare ? (
+        <div className="mt-3">
+          <VideoTile participant={focusedShare} deafened={deafened} focus />
+        </div>
+      ) : null}
+
       <div className="mt-3 grid grid-cols-2 gap-2">
-        {participants.map((participant) => (
+        {secondaryParticipants.map((participant) => (
           <VideoTile key={participant.id} participant={participant} deafened={deafened} />
         ))}
       </div>
       <div className="mt-3 grid grid-cols-3 gap-2">
         <button className={cameraOn ? "media-button active" : "media-button"} onClick={onCamera}>
           <Camera size={16} />
-          Camera
+          {cameraOn ? "Camera on" : "Camera"}
         </button>
         <button className={screenShareOn ? "media-button active" : "media-button"} disabled={shareLoading} onClick={onScreenShare}>
           <ScreenShare size={16} />
-          {shareLoading ? "Loading" : "Share"}
+          {shareLoading ? "Loading" : screenShareOn ? "Stop share" : "Share"}
         </button>
         <button className="media-button danger" onClick={onLeave}>
           <PhoneOff size={16} />
@@ -1139,10 +1200,11 @@ function MediaPanel({
   );
 }
 
-function VideoTile({ participant, deafened }: { participant: MediaParticipant; deafened: boolean }) {
+function VideoTile({ participant, deafened, focus = false }: { participant: MediaParticipant; deafened: boolean; focus?: boolean }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [speakerDeviceId, setSpeakerDeviceId] = useState(() => preferredDevice(speakerDeviceStorageKey) ?? "");
+  const [volume, setVolume] = useState(100);
   const trackSid = participant.screenTrackSid ?? participant.cameraTrackSid;
 
   useEffect(() => {
@@ -1199,9 +1261,12 @@ function VideoTile({ participant, deafened }: { participant: MediaParticipant; d
   useEffect(() => {
     const element = audioRef.current;
     if (!element || participant.isLocal) return;
-    const publication = getPublications(participant.participant).find((item) => item.kind === Track.Kind.Audio);
+    const publication = getPublications(participant.participant).find((item) =>
+      participant.audioTrackSid ? item.trackSid === participant.audioTrackSid : item.kind === Track.Kind.Audio
+    );
     publication?.audioTrack?.attach(element);
     element.muted = deafened;
+    element.volume = volume / 100;
     const output = element as HTMLAudioElement & { setSinkId?: (sinkId: string) => Promise<void> };
     if (speakerDeviceId && output.setSinkId) {
       void output.setSinkId(speakerDeviceId).catch(() => undefined);
@@ -1210,7 +1275,7 @@ function VideoTile({ participant, deafened }: { participant: MediaParticipant; d
     return () => {
       publication?.audioTrack?.detach(element);
     };
-  }, [deafened, participant.isLocal, participant.participant, speakerDeviceId]);
+  }, [deafened, participant.audioTrackSid, participant.isLocal, participant.participant, speakerDeviceId, volume]);
 
   useEffect(() => {
     const updateSpeaker = () => setSpeakerDeviceId(preferredDevice(speakerDeviceStorageKey) ?? "");
@@ -1219,10 +1284,20 @@ function VideoTile({ participant, deafened }: { participant: MediaParticipant; d
   }, []);
 
   return (
-    <div className={participant.isSpeaking ? "video-tile speaking" : "video-tile"}>
+    <div className={`${participant.isSpeaking ? "video-tile speaking" : "video-tile"} ${focus ? "video-tile-focus" : ""}`}>
       {trackSid ? <video ref={videoRef} autoPlay playsInline muted={participant.isLocal} /> : <UserAvatar user={{ username: participant.name, displayName: participant.name, avatarUrl: null, status: "online" }} size="lg" />}
       {!participant.isLocal ? <audio ref={audioRef} autoPlay /> : null}
-      <span className="video-label">{participant.isLocal ? "You" : participant.name}</span>
+      <span className="video-label">
+        {participant.isLocal ? "You" : participant.name}
+        {participant.screenTrackSid ? " · screen" : participant.cameraTrackSid ? " · camera" : ""}
+      </span>
+      {participant.isSpeaking ? <span className="speaking-label">Speaking</span> : null}
+      {!participant.isLocal ? (
+        <label className="volume-control">
+          <Volume2 size={12} />
+          <input type="range" min={0} max={100} value={volume} onChange={(event) => setVolume(Number(event.target.value))} />
+        </label>
+      ) : null}
     </div>
   );
 }
@@ -1413,18 +1488,22 @@ function ShareSourceButton({ source, onSelect }: { source: DesktopSourcePreview;
 function SettingsPanel({
   apiUrl,
   wsUrl,
+  liveKitUrl,
   socketState,
   token,
   currentUser,
+  liveKitStatus,
   onClose,
   onLogout,
   onUserUpdated
 }: {
   apiUrl: string;
   wsUrl: string;
+  liveKitUrl: string | null;
   socketState: string;
   token: string;
   currentUser: PublicUser;
+  liveKitStatus: string;
   onClose: () => void;
   onLogout: () => void;
   onUserUpdated: (result: AuthResponse) => void;
@@ -1454,6 +1533,11 @@ function SettingsPanel({
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
   const [showAccountPasswords, setShowAccountPasswords] = useState(false);
+  const [appInfo, setAppInfo] = useState<CampAppInfo | null>(null);
+  const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
+  const [serverVersion, setServerVersion] = useState<string | null>(null);
+  const [diagnosticsMessage, setDiagnosticsMessage] = useState<string | null>(null);
+  const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const microphones = useMemo(() => devices.filter((device) => device.kind === "audioinput"), [devices]);
@@ -1490,6 +1574,35 @@ function SettingsPanel({
     }
   }, []);
 
+  const loadConnectionDiagnostics = useCallback(async () => {
+    setApiStatus("checking");
+    setDiagnosticsError(null);
+    try {
+      const [serverInfo, nextAppInfo] = await Promise.all([
+        apiRequest<{ service: string; version: string }>("/version", { token }),
+        window.garageNetDesktop?.getAppInfo?.() ??
+          Promise.resolve({
+            version: "dev",
+            platform: navigator.platform,
+            arch: "browser",
+            packaged: false
+          })
+      ]);
+      setApiStatus("online");
+      setServerVersion(serverInfo.version);
+      setAppInfo(nextAppInfo);
+    } catch (error) {
+      setApiStatus("offline");
+      setDiagnosticsError(error instanceof Error ? error.message : "Unable to reach Camp server");
+      setAppInfo({
+        version: "dev",
+        platform: navigator.platform,
+        arch: "browser",
+        packaged: false
+      });
+    }
+  }, [token]);
+
   useEffect(() => {
     void loadDevices();
     navigator.mediaDevices?.addEventListener?.("devicechange", loadDevices);
@@ -1503,6 +1616,10 @@ function SettingsPanel({
     }, 5000);
     return () => window.clearInterval(interval);
   }, [loadPermissionStatuses]);
+
+  useEffect(() => {
+    void loadConnectionDiagnostics();
+  }, [loadConnectionDiagnostics]);
 
   useEffect(() => {
     localStorage.setItem(micDeviceStorageKey, selectedMicId);
@@ -1691,6 +1808,11 @@ function SettingsPanel({
   }, [loadDevices, previewEnabled, selectedCameraId, selectedMicId]);
 
   const socketTone = socketState === "online" ? "text-signal-green" : socketState === "connecting" ? "text-amber-300" : "text-signal-red";
+  const diagnosticEndpointIndex = getActiveEndpointIndex();
+  const diagnosticEndpointLabel = getActiveEndpointLabel();
+  const diagnosticApiUrl = API_URLS[diagnosticEndpointIndex] ?? apiUrl;
+  const diagnosticWsUrl = WS_URLS[diagnosticEndpointIndex] ?? wsUrl;
+  const diagnosticLiveKitUrl = LIVEKIT_URLS[diagnosticEndpointIndex] ?? liveKitUrl;
 
   async function saveProfile(event: React.FormEvent) {
     event.preventDefault();
@@ -1769,7 +1891,42 @@ function SettingsPanel({
   async function refreshPermissions() {
     setPermissionBusy("refresh");
     await loadPermissionStatuses();
+    await loadConnectionDiagnostics();
     setPermissionBusy(null);
+  }
+
+  async function copyDiagnostics() {
+    setDiagnosticsMessage(null);
+    setDiagnosticsError(null);
+    const lines = [
+      "Camp diagnostics",
+      `App version: ${appInfo?.version ?? "unknown"}`,
+      `Server version: ${serverVersion ?? "unknown"}`,
+      `Platform: ${appInfo ? `${appInfo.platform}/${appInfo.arch}` : navigator.platform}`,
+      `Packaged: ${appInfo?.packaged ?? false}`,
+      `Endpoint: ${diagnosticEndpointLabel}`,
+      `API URL: ${diagnosticApiUrl}`,
+      `Socket.IO URL: ${diagnosticWsUrl}`,
+      `LiveKit URL: ${diagnosticLiveKitUrl ?? "server-provided"}`,
+      `API status: ${apiStatus}`,
+      `Socket.IO status: ${socketState}`,
+      `LiveKit status: ${liveKitStatus}`,
+      `Camera permission: ${permissionStatuses?.camera ?? "unknown"}`,
+      `Microphone permission: ${permissionStatuses?.microphone ?? "unknown"}`,
+      `Screen recording permission: ${permissionStatuses?.screen ?? "unknown"}`
+    ];
+
+    try {
+      const text = lines.join("\n");
+      if (window.garageNetDesktop?.copyText) {
+        await window.garageNetDesktop.copyText(text);
+      } else {
+        await navigator.clipboard.writeText(text);
+      }
+      setDiagnosticsMessage("Diagnostics copied");
+    } catch (error) {
+      setDiagnosticsError(error instanceof Error ? error.message : "Unable to copy diagnostics");
+    }
   }
 
   async function openPermission(kind: PermissionKind) {
@@ -1824,6 +1981,12 @@ function SettingsPanel({
               <Settings size={17} />
               Account
             </button>
+            {currentUser.admin ? (
+              <button className={activeTab === "admin" ? "settings-tab settings-tab-active" : "settings-tab"} onClick={() => setActiveTab("admin")}>
+                <Users size={17} />
+                Admin
+              </button>
+            ) : null}
           </nav>
 
           <div className="settings-content">
@@ -1954,22 +2117,87 @@ function SettingsPanel({
 
             {activeTab === "connection" ? (
               <div className="space-y-4">
-                <div>
-                  <h3 className="text-lg font-semibold">Connection</h3>
-                  <p className="text-sm text-garage-300">Server endpoints currently used by this build.</p>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold">Diagnostics</h3>
+                    <p className="text-sm text-garage-300">Connection, endpoint, version, and permission status.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button className="btn-secondary" onClick={() => void loadConnectionDiagnostics()}>
+                      <RefreshCw size={16} />
+                      Refresh
+                    </button>
+                    <button className="btn-primary" onClick={() => void copyDiagnostics()}>
+                      Copy diagnostics
+                    </button>
+                  </div>
                 </div>
-                <dl className="grid gap-3 text-sm">
+
+                {diagnosticsError ? <p className="rounded bg-signal-red/10 px-3 py-2 text-sm text-signal-red">{diagnosticsError}</p> : null}
+                {diagnosticsMessage ? <p className="rounded bg-signal-green/10 px-3 py-2 text-sm text-signal-green">{diagnosticsMessage}</p> : null}
+
+                <dl className="grid gap-3 text-sm md:grid-cols-3">
                   <div className="settings-card">
                     <dt className="text-garage-400">API</dt>
-                    <dd className="mt-1 break-all text-garage-100">{apiUrl}</dd>
+                    <dd className={`mt-1 font-medium capitalize ${apiStatus === "online" ? "text-signal-green" : apiStatus === "checking" ? "text-amber-300" : "text-signal-red"}`}>
+                      {apiStatus}
+                    </dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Socket.IO</dt>
+                    <dd className={`mt-1 font-medium capitalize ${socketTone}`}>{socketState}</dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">LiveKit</dt>
+                    <dd className="mt-1 font-medium capitalize text-garage-100">{liveKitStatus}</dd>
+                  </div>
+                </dl>
+
+                <dl className="grid gap-3 text-sm">
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Active endpoint</dt>
+                    <dd className="mt-1 font-medium capitalize text-garage-100">{diagnosticEndpointLabel.replace("-", " ")}</dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">API</dt>
+                    <dd className="mt-1 break-all text-garage-100">{diagnosticApiUrl}</dd>
                   </div>
                   <div className="settings-card">
                     <dt className="text-garage-400">WebSocket</dt>
-                    <dd className="mt-1 break-all text-garage-100">{wsUrl}</dd>
+                    <dd className="mt-1 break-all text-garage-100">{diagnosticWsUrl}</dd>
                   </div>
                   <div className="settings-card">
-                    <dt className="text-garage-400">Realtime</dt>
-                    <dd className={`mt-1 font-medium capitalize ${socketTone}`}>{socketState}</dd>
+                    <dt className="text-garage-400">LiveKit</dt>
+                    <dd className="mt-1 break-all text-garage-100">{diagnosticLiveKitUrl ?? "Server-provided"}</dd>
+                  </div>
+                </dl>
+
+                <dl className="grid gap-3 text-sm md:grid-cols-2">
+                  <div className="settings-card">
+                    <dt className="text-garage-400">App version</dt>
+                    <dd className="mt-1 text-garage-100">{appInfo?.version ?? "unknown"}</dd>
+                    <dd className="mt-1 text-xs text-garage-400">
+                      {appInfo ? `${appInfo.platform}/${appInfo.arch}${appInfo.packaged ? " packaged" : " dev"}` : navigator.platform}
+                    </dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Server version</dt>
+                    <dd className="mt-1 text-garage-100">{serverVersion ?? "unknown"}</dd>
+                  </div>
+                </dl>
+
+                <dl className="grid gap-3 text-sm md:grid-cols-3">
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Microphone</dt>
+                    <dd className="mt-1 capitalize text-garage-100">{permissionStatuses?.microphone ?? "unknown"}</dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Camera</dt>
+                    <dd className="mt-1 capitalize text-garage-100">{permissionStatuses?.camera ?? "unknown"}</dd>
+                  </div>
+                  <div className="settings-card">
+                    <dt className="text-garage-400">Screen recording</dt>
+                    <dd className="mt-1 capitalize text-garage-100">{permissionStatuses?.screen ?? "unknown"}</dd>
                   </div>
                 </dl>
               </div>
@@ -2099,7 +2327,264 @@ function SettingsPanel({
                 </section>
               </div>
             ) : null}
+
+            {activeTab === "admin" && currentUser.admin ? <AdminSettingsPanel token={token} currentUserId={currentUser.id} /> : null}
           </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function AdminSettingsPanel({ token, currentUserId }: { token: string; currentUserId: string }) {
+  const [users, setUsers] = useState<AdminUserSummary[]>([]);
+  const [inviteCodes, setInviteCodes] = useState<InviteCodeSummary[]>([]);
+  const [busy, setBusy] = useState<string | null>("load");
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [temporaryPassword, setTemporaryPassword] = useState<string | null>(null);
+  const [inviteCode, setInviteCode] = useState("");
+  const [inviteMaxUses, setInviteMaxUses] = useState("1");
+  const [inviteExpiresAt, setInviteExpiresAt] = useState("");
+
+  const loadAdminData = useCallback(async () => {
+    setBusy("load");
+    setError(null);
+    try {
+      const [userResponse, inviteResponse] = await Promise.all([
+        apiRequest<{ users: AdminUserSummary[] }>("/admin/users", { token }),
+        apiRequest<{ inviteCodes: InviteCodeSummary[] }>("/admin/invite-codes", { token })
+      ]);
+      setUsers(userResponse.users);
+      setInviteCodes(inviteResponse.inviteCodes);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to load admin data");
+    } finally {
+      setBusy(null);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    void loadAdminData();
+  }, [loadAdminData]);
+
+  function replaceUser(user: AdminUserSummary) {
+    setUsers((previous) => previous.map((item) => (item.id === user.id ? user : item)));
+  }
+
+  function replaceInvite(inviteCodeSummary: InviteCodeSummary) {
+    setInviteCodes((previous) => previous.map((item) => (item.id === inviteCodeSummary.id ? inviteCodeSummary : item)));
+  }
+
+  async function runUserAction(userId: string, action: "disable" | "enable" | "reset-password") {
+    setBusy(`${action}:${userId}`);
+    setError(null);
+    setMessage(null);
+    setTemporaryPassword(null);
+    try {
+      const response = await apiRequest<{ user: AdminUserSummary; temporaryPassword?: string }>(`/admin/users/${userId}/${action}`, {
+        method: "POST",
+        token
+      });
+      replaceUser(response.user);
+      if (response.temporaryPassword) {
+        setTemporaryPassword(response.temporaryPassword);
+        setMessage("Temporary password generated");
+      } else {
+        setMessage(action === "disable" ? "User disabled" : "User enabled");
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Admin action failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function createInvite(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy("create-invite");
+    setError(null);
+    setMessage(null);
+    try {
+      const response = await apiRequest<{ inviteCode: InviteCodeSummary }>("/admin/invite-codes", {
+        method: "POST",
+        token,
+        body: jsonBody({
+          code: inviteCode || undefined,
+          maxUses: Number(inviteMaxUses) || 1,
+          expiresAt: inviteExpiresAt ? new Date(inviteExpiresAt).toISOString() : null
+        })
+      });
+      setInviteCodes((previous) => [response.inviteCode, ...previous]);
+      setInviteCode("");
+      setInviteMaxUses("1");
+      setInviteExpiresAt("");
+      setMessage(`Invite ${response.inviteCode.code} created`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to create invite code");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function revokeInvite(inviteId: string) {
+    setBusy(`revoke:${inviteId}`);
+    setError(null);
+    setMessage(null);
+    try {
+      const response = await apiRequest<{ inviteCode: InviteCodeSummary }>(`/admin/invite-codes/${inviteId}/revoke`, {
+        method: "POST",
+        token
+      });
+      replaceInvite(response.inviteCode);
+      setMessage("Invite revoked");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to revoke invite code");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function copyTemporaryPassword() {
+    if (!temporaryPassword) return;
+    await navigator.clipboard?.writeText(temporaryPassword).catch(() => undefined);
+    setMessage("Temporary password copied");
+  }
+
+  const activeInvites = inviteCodes.filter((invite) => !invite.revokedAt && (!invite.expiresAt || new Date(invite.expiresAt) > new Date()) && invite.uses < invite.maxUses);
+  const onlineCount = users.filter((user) => user.status === "online").length;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-semibold">Admin</h3>
+          <p className="text-sm text-garage-300">
+            {users.length} users, {onlineCount} online, {activeInvites.length} active invites
+          </p>
+        </div>
+        <button className="btn-secondary" disabled={busy === "load"} onClick={() => void loadAdminData()}>
+          <RefreshCw size={16} />
+          Refresh
+        </button>
+      </div>
+
+      {error ? <p className="rounded bg-signal-red/10 px-3 py-2 text-sm text-signal-red">{error}</p> : null}
+      {message ? <p className="rounded bg-signal-green/10 px-3 py-2 text-sm text-signal-green">{message}</p> : null}
+
+      {temporaryPassword ? (
+        <section className="settings-card">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-garage-100">Temporary password</p>
+              <p className="mt-1 break-all font-mono text-sm text-signal-blue">{temporaryPassword}</p>
+            </div>
+            <button className="btn-secondary" onClick={() => void copyTemporaryPassword()}>
+              Copy
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      <form className="settings-card" onSubmit={createInvite}>
+        <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-garage-100">
+          <UserPlus size={16} />
+          Create invite
+        </div>
+        <div className="grid gap-3 lg:grid-cols-[1fr_110px_190px_auto]">
+          <label className="field-label mb-0">
+            Code
+            <input className="field-input font-mono uppercase" value={inviteCode} onChange={(event) => setInviteCode(event.target.value.toUpperCase())} />
+          </label>
+          <label className="field-label mb-0">
+            Uses
+            <input className="field-input" min={1} max={100} type="number" value={inviteMaxUses} onChange={(event) => setInviteMaxUses(event.target.value)} />
+          </label>
+          <label className="field-label mb-0">
+            Expires
+            <input className="field-input" type="datetime-local" value={inviteExpiresAt} onChange={(event) => setInviteExpiresAt(event.target.value)} />
+          </label>
+          <button className="btn-primary self-end" disabled={busy === "create-invite"}>
+            Create
+          </button>
+        </div>
+      </form>
+
+      <section className="settings-card">
+        <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-garage-100">
+          <Users size={16} />
+          Users
+        </div>
+        <div className="space-y-2">
+          {users.map((user) => (
+            <div key={user.id} className="rounded border border-white/[0.06] bg-garage-900/70 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-garage-100">
+                    {user.displayName || user.username} <span className="font-mono text-xs text-garage-400">#{user.friendCode}</span>
+                  </p>
+                  <p className="mt-1 text-xs text-garage-400">
+                    @{user.username} · {user.admin ? "admin" : "member"} · {user.status}
+                  </p>
+                  <p className="mt-1 text-xs text-garage-500">
+                    Joined {formatDateTime(user.createdAt)} · Last seen {user.lastSeenAt ? formatDateTime(user.lastSeenAt) : "unknown"}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {user.disabledAt ? (
+                    <button className="btn-secondary" disabled={busy === `enable:${user.id}`} onClick={() => void runUserAction(user.id, "enable")}>
+                      Enable
+                    </button>
+                  ) : (
+                    <button
+                      className="btn-secondary"
+                      disabled={user.id === currentUserId || busy === `disable:${user.id}`}
+                      onClick={() => void runUserAction(user.id, "disable")}
+                    >
+                      Disable
+                    </button>
+                  )}
+                  <button className="btn-secondary" disabled={busy === `reset-password:${user.id}`} onClick={() => void runUserAction(user.id, "reset-password")}>
+                    Reset password
+                  </button>
+                </div>
+              </div>
+              {user.disabledAt ? <p className="mt-2 text-xs text-signal-red">Disabled {formatDateTime(user.disabledAt)}</p> : null}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="settings-card">
+        <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-garage-100">
+          <ShieldCheck size={16} />
+          Invites
+        </div>
+        <div className="space-y-2">
+          {inviteCodes.length === 0 ? <p className="text-sm text-garage-400">No invite codes yet.</p> : null}
+          {inviteCodes.map((invite) => {
+            const exhausted = invite.uses >= invite.maxUses;
+            const expired = Boolean(invite.expiresAt && new Date(invite.expiresAt) <= new Date());
+            const inactive = Boolean(invite.revokedAt || exhausted || expired);
+            return (
+              <div key={invite.id} className="rounded border border-white/[0.06] bg-garage-900/70 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-mono text-sm font-semibold text-garage-100">{invite.code}</p>
+                    <p className="mt-1 text-xs text-garage-400">
+                      {invite.uses}/{invite.maxUses} used · {invite.expiresAt ? `expires ${formatDateTime(invite.expiresAt)}` : "no expiration"}
+                    </p>
+                    <p className={`mt-1 text-xs ${inactive ? "text-garage-400" : "text-signal-green"}`}>
+                      {invite.revokedAt ? "revoked" : expired ? "expired" : exhausted ? "exhausted" : "active"}
+                    </p>
+                  </div>
+                  <button className="btn-secondary" disabled={Boolean(invite.revokedAt) || busy === `revoke:${invite.id}`} onClick={() => void revokeInvite(invite.id)}>
+                    Revoke
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
     </div>
@@ -2209,6 +2694,15 @@ function dmTitle(thread: DmThreadSummary | undefined, currentUserId: string) {
 
 function formatTime(value: string) {
   return new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit"
+  }).format(new Date(value));
+}
+
+function formatDateTime(value: string) {
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
     hour: "numeric",
     minute: "2-digit"
   }).format(new Date(value));

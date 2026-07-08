@@ -10,17 +10,20 @@ const prisma = new PrismaClient();
 
 const adminUsername = process.env.SEED_ADMIN_USERNAME ?? "admin";
 const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "password";
+const initialInviteCode = process.env.SEED_INITIAL_INVITE_CODE?.trim();
+const initialInviteMaxUses = Number(process.env.SEED_INITIAL_INVITE_MAX_USES ?? "1");
 
-async function upsertUser(username: string, password: string, displayName: string) {
+async function upsertUser(username: string, password: string, displayName: string, admin = false) {
   const passwordHash = await hashPassword(password);
 
   return prisma.user.upsert({
     where: { username },
-    update: { displayName, passwordHash },
+    update: admin ? { displayName, passwordHash, admin: true } : { displayName, passwordHash },
     create: {
       username,
       displayName,
-      passwordHash
+      passwordHash,
+      admin
     }
   });
 }
@@ -33,10 +36,21 @@ async function main() {
   });
 
   const users = await Promise.all([
-    upsertUser(adminUsername, adminPassword, "Admin"),
+    upsertUser(adminUsername, adminPassword, "Admin", true),
     upsertUser("mira", "password", "Mira"),
     upsertUser("sam", "password", "Sam")
   ]);
+
+  await prisma.user.updateMany({
+    where: {
+      OR: [
+        { username: { equals: "torqued", mode: "insensitive" } },
+        { displayName: { equals: "torqued", mode: "insensitive" } },
+        { friendCode: 1 }
+      ]
+    },
+    data: { admin: true }
+  });
 
   for (const user of users) {
     await prisma.serverMember.upsert({
@@ -73,6 +87,20 @@ async function main() {
         data: { ...channel, serverId: server.id }
       });
     }
+  }
+
+  if (initialInviteCode) {
+    await prisma.inviteCode.upsert({
+      where: { code: initialInviteCode.toUpperCase() },
+      update: {
+        maxUses: Number.isFinite(initialInviteMaxUses) && initialInviteMaxUses > 0 ? initialInviteMaxUses : 1
+      },
+      create: {
+        code: initialInviteCode.toUpperCase(),
+        maxUses: Number.isFinite(initialInviteMaxUses) && initialInviteMaxUses > 0 ? initialInviteMaxUses : 1,
+        createdById: users[0].id
+      }
+    });
   }
 
   console.log(`Seeded Camp with admin user "${adminUsername}".`);

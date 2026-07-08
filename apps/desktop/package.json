@@ -40,6 +40,7 @@
   "build": {
     "appId": "app.camp.desktop",
     "productName": "Camp",
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "release"
     },

@@ -15,6 +15,6 @@ describe("api", async () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ ok: true, service: "camp-server" });
+    expect(response.json()).toEqual({ ok: true, service: "camp-server", version: "0.1.0" });
   });
 });

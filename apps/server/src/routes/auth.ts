@@ -4,31 +4,71 @@ import { changePasswordSchema, loginSchema, registerSchema, updateProfileSchema 
 import { prisma } from "../db/client.js";
 import { hashPassword, verifyPassword } from "../auth/password.js";
 import { authenticate, clearSessionCookie, requireAuth, setSessionCookie, signAccessToken } from "../auth/session.js";
-import { ensureDefaultServerMembership } from "../services/server-access.js";
+import { assertInviteUsable, normalizeInviteCode } from "../services/invites.js";
 import { toPublicUser } from "../services/serializers.js";
 
 export const authRoutes: FastifyPluginAsync = async (app) => {
   app.post("/auth/register", async (request, reply) => {
     const body = registerSchema.parse(request.body);
+    const inviteCode = normalizeInviteCode(body.inviteCode ?? "");
+    if (!inviteCode) {
+      throw app.httpErrors.badRequest("Invite code is required");
+    }
     const passwordHash = await hashPassword(body.password);
 
-    const user = await prisma.user.create({
-      data: {
-        username: body.username,
-        displayName: body.displayName || body.username,
-        passwordHash
+    try {
+      const user = await prisma.$transaction(
+        async (tx) => {
+          const invite = await tx.inviteCode.findUnique({ where: { code: inviteCode } });
+          assertInviteUsable(app, invite);
+          const server = await tx.server.findFirst({ orderBy: { createdAt: "asc" } });
+
+          const createdUser = await tx.user.create({
+            data: {
+              username: body.username,
+              displayName: body.displayName || body.username,
+              passwordHash
+            }
+          });
+
+          await tx.inviteCode.update({
+            where: { id: invite.id },
+            data: { uses: { increment: 1 } }
+          });
+          await tx.inviteRedemption.create({
+            data: {
+              inviteCodeId: invite.id,
+              userId: createdUser.id
+            }
+          });
+
+          if (server) {
+            await tx.serverMember.create({
+              data: {
+                userId: createdUser.id,
+                serverId: server.id
+              }
+            });
+          }
+
+          return createdUser;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+      );
+
+      const accessToken = signAccessToken(app, user);
+      setSessionCookie(reply, accessToken);
+
+      return {
+        accessToken,
+        user: toPublicUser(user, { status: "online" })
+      };
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        throw app.httpErrors.conflict("That account name is already taken");
       }
-    });
-
-    await ensureDefaultServerMembership(user.id);
-
-    const accessToken = signAccessToken(app, user);
-    setSessionCookie(reply, accessToken);
-
-    return {
-      accessToken,
-      user: toPublicUser(user, { status: "online" })
-    };
+      throw error;
+    }
   });
 
   app.post("/auth/login", async (request, reply) => {
@@ -37,6 +77,9 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
     if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
       throw app.httpErrors.unauthorized("Invalid username or password");
+    }
+    if (user.disabledAt) {
+      throw app.httpErrors.forbidden("This account is disabled");
     }
 
     const accessToken = signAccessToken(app, user);

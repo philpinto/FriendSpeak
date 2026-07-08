@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("garageNetDesktop", {
+  copyText: (text: string) => ipcRenderer.invoke("clipboard:write-text", text),
+  getAppInfo: () => ipcRenderer.invoke("app:info"),
   getDesktopSources: () => ipcRenderer.invoke("desktop:get-sources"),
   getMediaPermissionStatuses: () => ipcRenderer.invoke("media:statuses"),
   getScreenPermissionStatus: () => ipcRenderer.invoke("screen:permission-status"),

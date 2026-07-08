@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { Server } from "socket.io";
 import { parse as parseCookie } from "cookie";
 import { partyInviteSchema, presenceUpdateSchema, sendMessageSchema } from "@camp/shared";
+import { prisma } from "../db/client.js";
 import { createChannelMessage, createDmMessage } from "../services/messages.js";
 import { PartyStore } from "./party-store.js";
 import { PresenceStore } from "./presence-store.js";
@@ -26,7 +27,7 @@ export function registerRealtime(app: FastifyInstance) {
   app.decorate("presence", presence);
   app.decorate("parties", parties);
 
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     const token =
       typeof socket.handshake.auth.token === "string"
         ? socket.handshake.auth.token
@@ -39,7 +40,15 @@ export function registerRealtime(app: FastifyInstance) {
 
     try {
       const payload = app.jwt.verify<{ sub: string; username: string }>(token);
-      socket.data.user = { id: payload.sub, username: payload.username } satisfies SocketAuth;
+      const dbUser = await prisma.user.findUnique({
+        where: { id: payload.sub },
+        select: { id: true, username: true, disabledAt: true }
+      });
+      if (!dbUser || dbUser.disabledAt) {
+        next(new Error("This account is disabled"));
+        return;
+      }
+      socket.data.user = { id: dbUser.id, username: dbUser.username } satisfies SocketAuth;
       next();
     } catch {
       next(new Error("Invalid authentication token"));
@@ -157,6 +166,7 @@ export function registerRealtime(app: FastifyInstance) {
     socket.on("disconnect", () => {
       const offlineState = presence.remove(user.id);
       io.emit("presence:changed", offlineState);
+      void prisma.user.update({ where: { id: user.id }, data: { lastSeenAt: new Date() } }).catch(() => undefined);
     });
   });
 }

@@ -46,7 +46,7 @@ services:
       livekit:
         condition: service_started
     environment:
-      DATABASE_URL: ${DATABASE_URL}
+      DATABASE_URL: ${SERVER_DATABASE_URL:-postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/camp}
       REDIS_URL: ${REDIS_URL}
       JWT_SECRET: ${JWT_SECRET}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
@@ -56,6 +56,8 @@ services:
       NODE_ENV: ${NODE_ENV:-production}
       SEED_ADMIN_USERNAME: ${SEED_ADMIN_USERNAME:-admin}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-password}
+      SEED_INITIAL_INVITE_CODE: ${SEED_INITIAL_INVITE_CODE:-}
+      SEED_INITIAL_INVITE_MAX_USES: ${SEED_INITIAL_INVITE_MAX_USES:-5}
     ports:
       - "4000:4000"
 
@@ -65,6 +67,10 @@ services:
     depends_on:
       - server
       - livekit
+    environment:
+      CADDY_EMAIL: ${CADDY_EMAIL:-admin@example.com}
+      CAMP_API_HOST: ${CAMP_API_HOST:-api.camp.example.com}
+      CAMP_LIVEKIT_HOST: ${CAMP_LIVEKIT_HOST:-livekit.camp.example.com}
     ports:
       - "80:80"
       - "443:443"

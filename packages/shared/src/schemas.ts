@@ -12,7 +12,8 @@ export const passwordSchema = z.string().min(8, "Password must be at least 8 cha
 export const registerSchema = z.object({
   username: usernameSchema,
   password: passwordSchema,
-  displayName: z.string().trim().max(64).optional()
+  displayName: z.string().trim().max(64).optional(),
+  inviteCode: z.string().trim().max(64, "Invite code is too long").optional()
 });
 
 export const loginSchema = z.object({
@@ -56,4 +57,15 @@ export const presenceUpdateSchema = z.object({
 
 export const partyInviteSchema = z.object({
   userIds: z.array(z.string().min(1)).min(1).max(10)
+});
+
+export const createInviteCodeSchema = z.object({
+  code: z.string().trim().min(4, "Invite code must be at least 4 characters").max(64, "Invite code is too long").optional(),
+  maxUses: z.coerce.number().int().min(1).max(100).default(1),
+  expiresAt: z
+    .string()
+    .trim()
+    .datetime({ offset: true })
+    .optional()
+    .nullable()
 });
