@@ -25,6 +25,14 @@ function patchPlist(plistPath) {
   }
 }
 
+function shouldAdHocSign() {
+  return process.env.CSC_IDENTITY_AUTO_DISCOVERY === "false" || process.env.CSC_IDENTITY_AUTO_DISCOVERY === "0";
+}
+
+function adHocSign(appPath) {
+  execFileSync("codesign", ["--force", "--deep", "--sign", "-", appPath], { stdio: "inherit" });
+}
+
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== "darwin") return;
 
@@ -39,5 +47,9 @@ exports.default = async function afterPack(context) {
     if (entry.endsWith(".app")) {
       patchPlist(join(frameworksPath, entry, "Contents", "Info.plist"));
     }
+  }
+
+  if (shouldAdHocSign()) {
+    adHocSign(appPath);
   }
 };
