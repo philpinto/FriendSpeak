@@ -46,7 +46,7 @@ services:
       livekit:
         condition: service_started
     environment:
-      DATABASE_URL: ${DATABASE_URL}
+      DATABASE_URL: ${SERVER_DATABASE_URL:-postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/camp}
       REDIS_URL: ${REDIS_URL}
       JWT_SECRET: ${JWT_SECRET}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}

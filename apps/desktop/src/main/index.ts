@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, ipcMain, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, session, shell, systemPreferences } from "electron";
 import { join } from "node:path";
 
 app.setName("Camp");
@@ -99,6 +99,11 @@ app.whenReady().then(() => {
     arch: process.arch,
     packaged: app.isPackaged
   }));
+
+  ipcMain.handle("clipboard:write-text", (_event, text: string) => {
+    clipboard.writeText(text);
+    return { ok: true };
+  });
 
   ipcMain.handle("media:statuses", () => mediaStatuses());
 

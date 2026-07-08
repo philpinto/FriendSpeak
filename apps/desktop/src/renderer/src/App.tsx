@@ -1917,7 +1917,12 @@ function SettingsPanel({
     ];
 
     try {
-      await navigator.clipboard.writeText(lines.join("\n"));
+      const text = lines.join("\n");
+      if (window.garageNetDesktop?.copyText) {
+        await window.garageNetDesktop.copyText(text);
+      } else {
+        await navigator.clipboard.writeText(text);
+      }
       setDiagnosticsMessage("Diagnostics copied");
     } catch (error) {
       setDiagnosticsError(error instanceof Error ? error.message : "Unable to copy diagnostics");

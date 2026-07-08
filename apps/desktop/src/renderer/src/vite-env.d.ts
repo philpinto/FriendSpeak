@@ -24,6 +24,7 @@ interface CampAppInfo {
 
 interface Window {
   garageNetDesktop?: {
+    copyText: (text: string) => Promise<{ ok: boolean }>;
     getAppInfo: () => Promise<CampAppInfo>;
     getDesktopSources: () => Promise<DesktopSourcePreview[]>;
     getMediaPermissionStatuses: () => Promise<MediaPermissionStatuses>;

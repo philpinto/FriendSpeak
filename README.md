@@ -39,6 +39,7 @@ Required variables:
 
 ```env
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/camp
+SERVER_DATABASE_URL=postgresql://postgres:postgres@postgres:5432/camp
 POSTGRES_PASSWORD=postgres
 REDIS_URL=redis://localhost:6379
 JWT_SECRET=change-me
